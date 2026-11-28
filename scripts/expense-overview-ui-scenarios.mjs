@@ -241,7 +241,7 @@ export async function runExpenseOverviewScenarios({cdp,origin,command,database,s
   await click('.summary-breakdown-modal button[aria-label="إغلاق"]');
   await evaluate('(()=>{const button=[...document.querySelectorAll(".overview-period-performance button")].find(button=>button.textContent.includes("الربح المتاح بعد حقوق العمال"));if(!button)throw Error("Missing available profit summary");button.click()})()');
   await until(()=>evaluate('document.querySelector(".summary-breakdown-modal h2")?.textContent==="الربح المتاح بعد حقوق العمال"'),"period profit contributors");
-  const profitRows=await evaluate('[...document.querySelectorAll(".summary-breakdown-modal tbody tr")].map(row=>({label:row.children[0].textContent.trim(),amount:row.children[1].textContent.trim()}))');
+  const profitRows=await evaluate('[...document.querySelectorAll(".summary-breakdown-modal tbody tr")].map(row=>({label:row.children[0].querySelector("strong").textContent.trim(),amount:row.children[1].textContent.trim()}))');
   const amount=value=>Number(String(value).replace(/\u2212/g,"-").replace(/[^0-9.+-]/g,""))||0;
   assert.equal(profitRows.length,4,"Profit has sales, cost, ordinary expenses and one earned-wage impact");
   const wageProfitRows=profitRows.filter(row=>row.label==="أجور العمال المستحقة في الفترة");
@@ -250,7 +250,7 @@ export async function runExpenseOverviewScenarios({cdp,origin,command,database,s
   assert.equal(profitRows.some(row=>row.label.includes("تغير حقوق العمال")),false,"Reserve clearing is never a separate positive profit contributor");
   assert.equal(profitRows.reduce((total,row)=>total+amount(row.amount),0),overview.summary.ownerAvailableProfit);
   await screenshot("overview-earned-wage-profit-1280",1280);
-  await evaluate('(()=>{const row=[...document.querySelectorAll(".summary-breakdown-modal tbody tr")].find(row=>row.children[0].textContent.trim()==="أجور العمال المستحقة في الفترة");row.querySelector("button").click()})()');
+  await evaluate('(()=>{const row=[...document.querySelectorAll(".summary-breakdown-modal tbody tr")].find(row=>row.children[0].querySelector("strong").textContent.trim()==="أجور العمال المستحقة في الفترة");row.querySelector("button").click()})()');
   await until(()=>evaluate('document.querySelector(".summary-breakdown-modal h2")?.textContent==="أجور العمال المستحقة في الفترة"'),"earned wage sources");
   assert.equal(await evaluate('document.querySelectorAll(".summary-breakdown-modal tbody tr").length'),overview.overviewDetails.workersAccrued.length);
   assert.equal(amount(await evaluate('document.querySelector(".summary-breakdown-modal tfoot").textContent')),-overview.summary.workersProfitExpense);

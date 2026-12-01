@@ -29,6 +29,29 @@ function workbook(bytes) {
 export async function runSalesByProductScenarios({ cdp, origin, command, database, screenshot, output }) {
   assert.equal(process.env.CI, "true"); assert.equal(process.env.GITHUB_ACTIONS, "true"); assert.equal(process.platform, "win32");
   const evaluate = code => cdp.evaluate(code), checkpoints = [], layouts = [], exports = [], desktopPaymentGeometry = [];
+  const dateCaptionGeometry = [];
+  let pendingExportGuard = null;
+  const checkDateCaptions = async (locale, mode, width) => {
+    const captions = await evaluate(`(() => {
+      const bounds = element => {
+        const { left, right, width } = element.getBoundingClientRect();
+        return { left, right, width };
+      };
+      return [...document.querySelectorAll(".sales-report-toolbar > .compact-date-range label")].map(label => {
+        const span = label.querySelector("span"), input = label.querySelector("input"), range = document.createRange();
+        range.selectNodeContents(span);
+        return { text: span.textContent, textBox: bounds(range), captionBox: bounds(span), fieldBox: bounds(label), inputBox: bounds(input) };
+      });
+    })()`);
+    const name = locale + "/" + mode + "/" + width;
+    assert.deepEqual(captions.map(caption => caption.text), locale === "fr" ? ["depuis", "à"] : ["من", "إلى"], name + " translated date captions");
+    for (const { text, textBox, captionBox, fieldBox, inputBox } of captions) {
+      assert(textBox.left >= captionBox.left - 0.5 && textBox.right <= captionBox.right + 0.5, name + " clips date caption " + text);
+      assert(textBox.left >= fieldBox.left && textBox.right <= fieldBox.right, name + " has text outside the date field");
+      assert(inputBox.width >= 90, name + " leaves enough space for the date input");
+    }
+    dateCaptionGeometry.push({ locale, mode, width, captions });
+  };
   const until = async (check, label) => { const end = Date.now() + 25000; while (Date.now() < end) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 50)); } throw Error("Timed out waiting for " + label); };
   const click = selector => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.disabled)throw Error('Unavailable sales action '+${JSON.stringify(selector)});e.click()})()`);
   const fill = (selector, value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw Error('Missing sales filter');Object.getOwnPropertyDescriptor(e.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(String(value))});e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
@@ -89,13 +112,51 @@ export async function runSalesByProductScenarios({ cdp, origin, command, databas
   await choose(".report-filters>.combobox .combobox-trigger", definitions[0].name); await expect([filtered[0]]);
   await choose(".report-filters>.combobox .combobox-trigger", definitions[1].name); await expect([filtered[1]]);
   await choose(".report-filters>.combobox .combobox-trigger", null); await expect(filtered);
-  await evaluate(`(()=>{window.__salesOriginalFetch=window.fetch;window.__salesRequests=[];window.fetch=async function(input,init){const r=await window.__salesOriginalFetch.call(this,input,init),url=String(input?.url??input);if(url.includes('/api/reports?'))window.__salesRequests.push({url,status:r.status});return r};window.__salesPreviousPrinting=window.alkarnaPrinting;window.__salesOutput=null;const capture=async(kind,settings)=>{const p=document.querySelector('.report-print-portal');if(!p)throw Error('Missing real printable sales report');window.__salesOutput={kind,settings,title:p.querySelector('h2')?.textContent,headers:[...p.querySelectorAll('thead th')].map(e=>e.textContent.trim()),rows:[...p.querySelectorAll('tbody tr')].map(row=>[...row.children].map(e=>e.textContent.trim())),footer:[...p.querySelectorAll('.report-kpi-value b')].map(e=>e.textContent.trim())};await new Promise(resolve=>window.__salesFinishOutput=resolve);return{ok:true}};window.alkarnaPrinting={getSettings:async()=>({deviceName:null,profile:'a4'}),print:settings=>capture('printer',settings),pdf:settings=>capture('pdf',settings),saveExport:async request=>{window.__salesOutput={kind:'excel',format:request.format,name:request.suggestedName,bytes:Array.from(request.data)};return{ok:true}}}})()`);
+  await evaluate(`(()=>{window.__salesOriginalFetch=window.fetch;window.__salesRequests=[];window.__salesAllRequests=[];window.fetch=async function(input,init){const r=await window.__salesOriginalFetch.call(this,input,init),url=String(input?.url??input);if(url.includes('/api/reports?')){const request={url,status:r.status};window.__salesRequests.push(request);window.__salesAllRequests.push(request)}return r};window.__salesPreviousPrinting=window.alkarnaPrinting;window.__salesOutput=null;const capture=async(kind,settings)=>{const p=document.querySelector('.report-print-portal');if(!p)throw Error('Missing real printable sales report');window.__salesOutput={kind,settings,title:p.querySelector('h2')?.textContent,headers:[...p.querySelectorAll('thead th')].map(e=>e.textContent.trim()),rows:[...p.querySelectorAll('tbody tr')].map(row=>[...row.children].map(e=>e.textContent.trim())),footer:[...p.querySelectorAll('.report-kpi-value b')].map(e=>e.textContent.trim())};await new Promise(resolve=>window.__salesFinishOutput=resolve);return{ok:true}};window.alkarnaPrinting={getSettings:async()=>({deviceName:null,profile:'a4'}),print:settings=>capture('printer',settings),pdf:settings=>capture('pdf',settings),saveExport:async request=>{window.__salesOutput={kind:'excel',format:request.format,name:request.suggestedName,bytes:Array.from(request.data)};return{ok:true}}}})()`);
+  const outputReady = scope => until(() => evaluate(`(()=>{const button=document.querySelector('.report-print-button');if(!button||button.disabled||document.querySelector('.report-loading'))return false;const request=[...window.__salesAllRequests].reverse().find(item=>{const q=new URL(item.url,location.href).searchParams;return item.status===200&&q.get('type')==='sales'&&!q.has('unpaged')});if(!request)return false;const q=new URL(request.url,location.href).searchParams;return q.get('allTime')==='true'&&Object.entries(${JSON.stringify(scope)}).every(([key,value])=>(q.get(key)||'')===value)})()`), "enabled output for the completed selected sales scope");
   try {
     // Windows scaling changes the available CSS width. Test the unselected label,
     // whose native SELECT arrow can remain visible even when its text is crushed.
     await fill(".reports-workspace .payment-account-select", "");
     const allAccounts = [[definitions[0].name, 5, 125], filtered[1]];
     await expect(allAccounts);
+    await outputReady({ groupBy: "product", categoryId: category, productId: "", paymentAccountId: "" });
+    // Hold only the report's180ms debounce: the old result remains visible and
+    // busy is still false, so this proves the active-filter guard rather than
+    // accidentally passing because an in-flight request disabled the button.
+    await evaluate(`(()=>{
+      window.__salesOriginalSetTimeout=window.setTimeout;
+      window.setTimeout=function(callback,delay,...args){
+        if(delay===180&&typeof callback==='function'){
+          const timer=window.__salesOriginalSetTimeout.call(window,()=>{},60000);
+          window.__salesDebounceTimer=timer;
+          window.__salesReleaseDebounce=()=>{
+            window.clearTimeout(timer);window.setTimeout=window.__salesOriginalSetTimeout;
+            delete window.__salesOriginalSetTimeout;delete window.__salesDebounceTimer;delete window.__salesReleaseDebounce;
+            callback(...args);
+          };
+          return timer;
+        }
+        return window.__salesOriginalSetTimeout.call(window,callback,delay,...args);
+      };
+    })()`);
+    await fill(".reports-workspace .payment-account-select", account);
+    await until(() => evaluate('typeof window.__salesReleaseDebounce==="function"'), "committed filter held before its report request");
+    const pending = await evaluate(`(()=>{const button=document.querySelector('.report-print-button');return{account:document.querySelector('.payment-account-select').value,disabled:button.disabled,loading:Boolean(document.querySelector('.report-loading')),requests:window.__salesAllRequests.length}})()`);
+    assert.equal(pending.account, account);
+    assert.equal(pending.loading, false, "The regression exercises the debounce gap before busy starts");
+    assert.equal(pending.disabled, true, "A selected filter cannot export the previous completed scope");
+    await evaluate('document.querySelector(".report-print-button").click()');
+    assert.equal(await evaluate('Boolean(document.querySelector(".output-choice-dialog")||window.__salesOutput)'), false);
+    assert.equal(await evaluate('window.__salesAllRequests.length'), pending.requests, "Blocked output never requests an unpaged stale export");
+    await evaluate('window.__salesReleaseDebounce()');
+    await expect(filtered);
+    await outputReady({ groupBy: "product", categoryId: category, productId: "", paymentAccountId: account });
+    pendingExportGuard = { selectedAccountId: account, blockedBeforeRequest: true, outputReadyAfterSelectedScope: true };
+    checkpoints.push("Changing the selected sales filter disables output before its debounced request starts, blocks stale-scope export and re-enables output only for the completed selected scope");
+    await fill(".reports-workspace .payment-account-select", "");
+    await expect(allAccounts);
+    await outputReady({ groupBy: "product", categoryId: category, productId: "", paymentAccountId: "" });
     for (const locale of ["ar", "fr"]) {
       await evaluate(`window.__smokeSetLocale(${JSON.stringify(locale)})`);
       await until(() => evaluate(`document.documentElement.lang===${JSON.stringify(locale)}`), "desktop payment locale");
@@ -106,6 +167,7 @@ export async function runSalesByProductScenarios({ cdp, origin, command, databas
         for (const width of [1280, 1440, 1536]) {
           await cdp.call("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
           await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+          await checkDateCaptions(locale, mode, width);
           const geometry = await evaluate(`(()=>{const root=document.querySelector('.sales-report-toolbar');if(!root)throw Error('Missing actual sales toolbar');const payment=root.querySelector('.payment-account-select'),product=root.querySelector('.report-filters>.combobox .combobox-trigger'),category=root.querySelector('.report-category-filter .combobox-trigger'),toggle=root.querySelector('.sales-view-toggle'),dates=root.querySelector('.compact-date-range'),print=root.querySelector('.report-print-button');const box=e=>{const r=e.getBoundingClientRect();return{left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width}};const css=getComputedStyle(payment),ctx=document.createElement('canvas').getContext('2d');ctx.font=css.font||[css.fontWeight,css.fontSize,css.fontFamily].join(' ');const placeholder=payment.options[0].textContent,minimum=Math.max(155,Math.ceil(ctx.measureText(placeholder).width+parseFloat(css.paddingLeft)+parseFloat(css.paddingRight)+22));return{placeholder,value:payment.value,minimum,payment:box(payment),product:box(product),category:box(category),toggle:box(toggle),dates:box(dates),print:box(print),toolbar:box(root),pageOverflow:document.documentElement.scrollWidth>innerWidth+1}})()`);
           const label = locale + "/" + mode + "/" + width;
           assert.equal(geometry.value, "", label + " tests the real default payment placeholder");
@@ -128,8 +190,11 @@ export async function runSalesByProductScenarios({ cdp, origin, command, databas
       await evaluate(`window.__smokeSetLocale(${JSON.stringify(locale)})`);
       await until(() => evaluate(`document.documentElement.lang===${JSON.stringify(locale)}`), "sales locale " + locale);
       await expect(filtered);
-      layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: ".report-toolbar", name: "sales-products-filters-" + locale, widths: locale === "ar" ? [1280, 760] : [480] }));
+      const toolbarWidths = locale === "ar" ? [1280, 760] : [760, 480];
+      layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: ".report-toolbar", name: "sales-products-filters-" + locale, widths: toolbarWidths }));
+      await checkDateCaptions(locale, "products", toolbarWidths.at(-1));
       for (const kind of locale === "ar" ? ["printer", "pdf", "excel"] : ["excel"]) {
+        await outputReady({ groupBy: "product", categoryId: category, productId: "", paymentAccountId: account });
         await evaluate('window.__salesOutput=null;window.__salesRequests=[]');
         await click(".report-print-button"); await until(() => evaluate('Boolean(document.querySelector(".output-choice-dialog"))'), "sales output choice");
         await click(".output-choice-card:nth-child(" + ({ printer: 1, pdf: 2, excel: 3 })[kind] + ")");
@@ -164,6 +229,7 @@ export async function runSalesByProductScenarios({ cdp, origin, command, databas
     await click("[data-sales-view=invoices]");
     await until(() => evaluate('!document.querySelector(".reports-workspace .report-table-sales-products")&&!document.querySelector(".report-loading")'), "return to invoice export view");
     assert.deepEqual(await selectedFilters(), retained);
+    await outputReady({ groupBy: "invoice", categoryId: category, productId: "", paymentAccountId: account });
     await evaluate('window.__salesOutput=null;window.__salesRequests=[]');
     await click(".report-print-button"); await until(() => evaluate('Boolean(document.querySelector(".output-choice-dialog"))'), "invoice output choices");
     await click(".output-choice-card:nth-child(3)"); await until(() => evaluate('window.__salesOutput?.kind==="excel"'), "actual invoice-view XLSX");
@@ -181,8 +247,8 @@ export async function runSalesByProductScenarios({ cdp, origin, command, databas
     assert.deepEqual(await snapshot(), beforeReads, "Views, filters, layouts, print/PDF/Excel do not mutate financial/stock/document/audit data");
     checkpoints.push("Sales defaults to invoices; switching to products keeps category, account and period filters, aggregates the same product across different invoices/prices, excludes other accounts/categories and voided invoices, and keeps the three-column grid and full-scope footer consistent");
     checkpoints.push("Actual product-view print and PDF paths render the real unpaged report and produce Chrome PDF bytes, Arabic/French actual XLSX contains product/quantity/sales and full-scope totals, and switching back exports invoice-number columns with groupBy=invoice; all browsing/export snapshots remain unchanged");
-    return { checkpoints, layouts, exports, desktopPaymentGeometry, productIds: definitions.map(row => row.id), accountId: account, sourceSnapshotsUnchanged: true, defaultInvoices: true };
+    return { checkpoints, layouts, exports, desktopPaymentGeometry, dateCaptionGeometry, pendingExportGuard, productIds: definitions.map(row => row.id), accountId: account, sourceSnapshotsUnchanged: true, defaultInvoices: true };
   } finally {
-    await evaluate('(()=>{window.__salesFinishOutput?.();window.fetch=window.__salesOriginalFetch;window.alkarnaPrinting=window.__salesPreviousPrinting;delete window.__salesOriginalFetch;delete window.__salesPreviousPrinting;delete window.__salesOutput;delete window.__salesRequests;delete window.__salesFinishOutput})()');
+    await evaluate('(()=>{window.__salesFinishOutput?.();if(window.__salesOriginalSetTimeout){window.clearTimeout(window.__salesDebounceTimer);window.setTimeout=window.__salesOriginalSetTimeout}window.fetch=window.__salesOriginalFetch;window.alkarnaPrinting=window.__salesPreviousPrinting;delete window.__salesOriginalFetch;delete window.__salesPreviousPrinting;delete window.__salesOutput;delete window.__salesRequests;delete window.__salesAllRequests;delete window.__salesFinishOutput;delete window.__salesOriginalSetTimeout;delete window.__salesDebounceTimer;delete window.__salesReleaseDebounce})()');
   }
 }

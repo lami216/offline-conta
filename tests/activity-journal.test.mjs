@@ -104,9 +104,14 @@ test('cursor polling drains new events while export pages stay bounded to their 
 });
 
 test('automatic payroll records only newly committed source proofs as system events and healthy repeated reads write nothing',async()=>{
-  await db.transaction(session=>activity.automaticActivity(db,()=>payroll.handlePayrollCommand(db,session,{type:'employee.create',name:'Synthetic automatic worker',startDate:'2026-11-01',amount:100,intervalMonths:1,entitlement:'beginning'})));
+  await db.transaction(session=>payroll.handlePayrollCommand(db,session,{type:'employee.create',name:'Synthetic automatic worker',startDate:'2026-11-01',amount:100,intervalMonths:1,entitlement:'beginning'}));
+  assert.equal((await journal()).length,0,'Creating the card alone never materializes salary');
+  const {GET:bootstrap}=await import('../app/api/bootstrap/route.ts');
+  const readBootstrap=()=>bootstrap(new Request(origin+'/api/bootstrap',{headers:{Cookie:cookie()}}));
+  const firstRead=await readBootstrap();assert.equal(firstRead.status,200,await firstRead.clone().text());
   const initial=await journal();assert(initial.length>=1);assert(initial.every(row=>row.origin==='system'&&row.actor.type==='system'&&row.operation==='payroll.employee-accrual.automatic'));
-  const stable=await snapshot();await db.transaction(session=>activity.automaticActivity(db,()=>payroll.accrueDueEmployees(db,session)));
+  for(const event of initial){const source=await db.collection('documents').findOne({id:event.entityId});assert.equal(source.kind,'employee-accrual');assert.equal(event.changes[0].before,null);assert.equal(event.changes[0].after.total,source.total);}
+  const stable=await snapshot();assert.equal((await readBootstrap()).status,200);
   assert.deepEqual(await snapshot(),stable);
 });
 

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { build } from 'esbuild';
 import { captureControlLayouts } from './ui-control-bounds.mjs';
+import { displayDocumentNumber } from '../lib/document-sequences.ts';
 
 if (process.env.CI !== 'true' || process.env.GITHUB_ACTIONS !== 'true' || process.platform !== 'win32') {
   throw new Error('This restore UI check runs only in GitHub Actions on Windows.');
@@ -300,7 +301,7 @@ async function main() {
   await evaluate('window.__mobileSetView("records")');
   await until(() => evaluate('Boolean(document.querySelector(".records-workspace .compact-date-range button"))'), 'real invoice history');
   await click('.records-workspace .compact-date-range button');
-  const sourceSaleNumber = String(sourceFixture.state.records.find(row => row.id === 117).number);
+  const sourceSaleNumber = displayDocumentNumber(await database.collection('documents').findOne({ id: 'mobile23:record:117' }));
   await until(() => evaluate(`[...document.querySelectorAll('.records-workspace .recent-table tbody tr')].some(row=>row.children[2]?.textContent.trim()===${JSON.stringify(sourceSaleNumber)})`), 'restored mobile invoice history rows');
   await evaluate(`(()=>{const row=[...document.querySelectorAll('.records-workspace .recent-table tbody tr')].find(row=>row.children[2]?.textContent.trim()===${JSON.stringify(sourceSaleNumber)});row.click()})()`);
   assert.equal(await evaluate('window.__mobileOpenedDocument'), 'mobile23:record:117', 'Actual history opens the original mobile invoice identity');
@@ -331,7 +332,7 @@ async function main() {
     await click('.records-workspace .compact-date-range button');
     await evaluate(`(()=>{const select=document.querySelector('.records-kind-filter');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,${JSON.stringify(original.kind)});select.dispatchEvent(new Event('change',{bubbles:true}))})()`);
     const kindWord = original.kind === 'sale' ? 'بيع' : 'achat';
-    const rowQuery = `[...document.querySelectorAll('.records-workspace .recent-table tbody tr')].find(row=>row.children[2]?.textContent.trim()===${JSON.stringify(String(original.number))}&&row.children[3]?.textContent.includes(${JSON.stringify(kindWord)}))`;
+    const rowQuery = `[...document.querySelectorAll('.records-workspace .recent-table tbody tr')].find(row=>row.children[2]?.textContent.trim()===${JSON.stringify(displayDocumentNumber(actual))}&&row.children[3]?.textContent.includes(${JSON.stringify(kindWord)}))`;
     await until(() => evaluate(`Boolean(${rowQuery})`), 'exact repeated ' + original.kind + ' row');
     await evaluate(`(${rowQuery}).click()`);
     await until(() => evaluate('Boolean(document.querySelector(".official-document-layout .official-record-table"))'), 'real repeated invoice preview');

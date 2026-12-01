@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { captureControlLayouts } from "./ui-control-bounds.mjs";
+import { displayDocumentNumber } from "../lib/document-sequences.ts";
 
 /** Real Products/POS/Adjustment/OpeningHistory interactions in the CI-owned profile. */
 export async function runOpeningClearanceScenarios({ cdp, origin, database, screenshot }) {
@@ -54,7 +55,7 @@ export async function runOpeningClearanceScenarios({ cdp, origin, database, scre
   const archive=async(fixture,remaining)=>{await showProduct(fixture);await productAction(fixture,"أرشفة المنتج");await confirm();await waitProduct(fixture,0,true);const docs=await clearances(fixture);assert.equal(docs.filter(row=>row.status==="posted").reduce((sum,row)=>sum-Number(row.lines[0].quantity),0),remaining);return docs};
   const clearances=async fixture=>(await database.collection("documents").find({kind:"adjustment",productArchiveStockClearance:true}).toArray()).filter(document=>document.lines.some(line=>line.productId===fixture.id));
   const voidSale=async(fixture,document,restoredQuantity)=>{
-    await view("sale",".pos-workspace");const number=String(document.sequence??document.number);
+    await view("sale",".pos-workspace");const number=displayDocumentNumber(document);
     await until(()=>evaluate(`[...document.querySelectorAll(".pos-workspace .quick-invoice-list tbody tr")].some(row=>row.children[0]?.textContent.trim()===${JSON.stringify(number)})`),"sale source history");
     await evaluate(`(()=>{const row=[...document.querySelectorAll(".pos-workspace .quick-invoice-list tbody tr")].find(row=>row.children[0]?.textContent.trim()===${JSON.stringify(number)});row.click()})()`);
     await until(()=>evaluate('Boolean(document.querySelector(".pos-workspace .invoice-line-total-input"))'),"sale editor loaded");await click(".pos-workspace .invoice-void");await confirm();await waitProduct(fixture,restoredQuantity,true);
@@ -83,8 +84,8 @@ export async function runOpeningClearanceScenarios({ cdp, origin, database, scre
   for(const[document,stock,archived]of [[oldClearance,5,true],[newClearance,8,false]]){
     await view("adjustments",".adjustment-workspace");
     const selector=`.adjustment-workspace > .records:not(.opening-stock-history)`;
-    await until(()=>evaluate(`[...document.querySelectorAll(${JSON.stringify(selector+" tbody tr")})].some(row=>row.children[2]?.textContent.trim()===${JSON.stringify(document.number)})`),"native archive-clearance row");
-    await evaluate(`(()=>{const row=[...document.querySelectorAll(${JSON.stringify(selector+" tbody tr")})].find(row=>row.children[2]?.textContent.trim()===${JSON.stringify(document.number)});if(row.querySelector(".lifecycle-row-actions button.soft"))throw Error("Archive clearance incorrectly editable");const button=row.querySelector(".compact-delete");if(!button)throw Error("Clearance void unavailable");button.click()})()`);
+    await until(()=>evaluate(`[...document.querySelectorAll(${JSON.stringify(selector+" tbody tr")})].some(row=>row.children[2]?.textContent.trim()===${JSON.stringify(displayDocumentNumber(document))})`),"native archive-clearance row");
+    await evaluate(`(()=>{const row=[...document.querySelectorAll(${JSON.stringify(selector+" tbody tr")})].find(row=>row.children[2]?.textContent.trim()===${JSON.stringify(displayDocumentNumber(document))});if(row.querySelector(".lifecycle-row-actions button.soft"))throw Error("Archive clearance incorrectly editable");const button=row.querySelector(".compact-delete");if(!button)throw Error("Clearance void unavailable");button.click()})()`);
     await confirm();await waitProduct(second,stock,archived);assert.equal((await database.collection("documents").findOne({id:document.id})).status,"voided");
   }
   await showProduct(second);await screenshot("opening-two-clearances-restored8-1280",1280);
@@ -100,7 +101,7 @@ export async function runOpeningClearanceScenarios({ cdp, origin, database, scre
   await view("adjustments",".opening-stock-history");await click(`[id="opening-stock-source-${third.opening.id}"] .compact-delete`);await confirm();
   await until(()=>evaluate('Boolean(document.querySelector(".opening-correction-blockers"))'),"linked latest correction blocker");
   assert.equal(await evaluate('window.__smokeLastError.code'),"OPENING_INITIAL_HAS_CORRECTION");assert.equal(await evaluate('window.__smokeLastError.correctionDocumentId'),correction.id);
-  assert((await evaluate('document.querySelector(".opening-correction-blocker-table").textContent')).includes(correction.number));await waitProduct(third,7,false);
+  assert((await evaluate('document.querySelector(".opening-correction-blocker-table").textContent')).includes(displayDocumentNumber(correction)));await waitProduct(third,7,false);
   layouts.push(...await captureControlLayouts({cdp,screenshot,scope:".opening-correction-blockers",name:"opening-latest-blocker-ar",widths:[1280,760,480]}));
   await evaluate('window.__smokeSetLocale("fr")');layouts.push(...await captureControlLayouts({cdp,screenshot,scope:".opening-correction-blockers",name:"opening-latest-blocker-fr",widths:[1280,760,480]}));await evaluate('window.__smokeSetLocale("ar")');
   await click(".opening-correction-blocker-table button");

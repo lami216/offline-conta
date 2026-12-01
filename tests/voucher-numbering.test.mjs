@@ -92,7 +92,7 @@ test('financial-only openings and corrections share one number with reversals wi
 });
 
 test('native old/new restore and import completion preserve short ids and reject independent AD1 collisions atomically', async t => {
-  const db = fixture(t); await db.collection('warehouses').insertOne({ _id: 'w', name: 'Synthetic warehouse', isSalesDefault: true });
+  const db = fixture(t); await db.collection('warehouses').deleteMany({}); await db.collection('warehouses').insertOne({ _id: 'w', name: 'Synthetic warehouse', isSalesDefault: true });
   await db.collection('documents').insertOne(row('old-import', 'transfer'));
   const legacy = parseAndValidateBackup(JSON.stringify(await createNativeBackup(db))); await db.transaction(session => restoreNativeBackup(db, legacy, session));
   const assigned = await rows(db, 'documents'); assert.equal(displayDocumentNumber(assigned[0]), 'TR1');
@@ -106,7 +106,7 @@ test('native old/new restore and import completion preserve short ids and reject
 });
 
 test('real command and automatic payroll paths issue stable vouchers while existing commercial sequences stay unchanged', async t => {
-  const db = fixture(t); await db.collection('warehouses').insertOne({ _id: 'w', name: 'Synthetic warehouse', isSalesDefault: true });
+  const db = fixture(t); await db.collection('warehouses').deleteMany({}); await db.collection('warehouses').insertOne({ _id: 'w', name: 'Synthetic warehouse', isSalesDefault: true });
   const run = body => db.transaction(session => execute(db, session, body));
   const account = await run({ type: 'payment-account.create', name: 'Synthetic account', openingBalance: 100 });
   const opening = await db.collection('financialMovements').findOne({ type: 'opening-balance' }); assert.equal(displayFinancialMovementDocumentNumber(opening), 'BO1');
@@ -114,7 +114,7 @@ test('real command and automatic payroll paths issue stable vouchers while exist
   assert.equal(displayFinancialMovementDocumentNumber(await db.collection('financialMovements').findOne({ id: correction })), 'BC1');
   const product = await run({ type: 'product.create', name: 'Synthetic stock', openingStock: 3, openingWarehouseId: 'w', pieceCost: 10, piecePrice: 20 });
   const initial = await db.collection('documents').findOne({ title: 'رصيد بداية' }); assert.equal(displayDocumentNumber(initial), 'AD1');
-  const sale = await run({ type: 'sale.post', paymentMethod: account, lines: [{ productId: product, quantity: 1, piecePrice: 20 }] });
+  const sale = await run({ type: 'sale.post', warehouseId: 'w', paymentMethod: account, lines: [{ productId: product, quantity: 1, piecePrice: 20 }] });
   assert.equal(displayDocumentNumber(await db.collection('documents').findOne({ id: sale })), '1');
   assert.equal((await db.collection('documents').findOne({ id: sale })).voucherPrefix, undefined);
   const count = await run({ type: 'adjustment.post', warehouseId: 'w', reason: 'Synthetic count', lines: [{ productId: product, actualQuantity: 1 }] });
@@ -125,6 +125,23 @@ test('real command and automatic payroll paths issue stable vouchers while exist
   await db.transaction(session => handlePayrollCommand(db, session, { type: 'employee.create', name: 'Synthetic worker', amount: 10, startDate: today, intervalMonths: 1, entitlement: 'beginning' }));
   await db.transaction(session => accrueDueEmployees(db, session, { asOf: today }));
   const accrual = await db.collection('documents').findOne({ kind: 'employee-accrual' }); assert(accrual); assert.equal(displayDocumentNumber(accrual), 'WA1');
+  const payroll = body => db.transaction(session => handlePayrollCommand(db, session, body));
+  const employeeId = await payroll({ type: 'employee.create', name: 'Direct payroll source', amount: 0, startDate: today, intervalMonths: 1, entitlement: 'end', openingBalance: { direction: 'payable', amount: 30, occurredAt: today } });
+  const workerOpening = await db.collection('documents').findOne({ employeeId, kind: 'employee-opening' }); assert.equal(displayDocumentNumber(workerOpening), 'WO1');
+  await payroll({ type: 'employee-opening.update', documentId: workerOpening.id, expectedRevision: 0, amount: 40, reason: 'Synthetic opening correction' });
+  const editedOpening = await db.collection('documents').findOne({ id: workerOpening.id });
+  assert.equal(displayDocumentNumber(editedOpening), 'WO1'); assert.equal(editedOpening.number, workerOpening.number);
+  const paymentId = await payroll({ type: 'employee-payment.post', employeeId, direction: 'withdraw', amount: 5, occurredAt: today, paymentMethod: account });
+  const payment = await db.collection('documents').findOne({ id: paymentId }); assert.equal(displayDocumentNumber(payment), 'WP1');
+  await payroll({ type: 'employee-payment.update', documentId: paymentId, expectedRevision: 0, amount: 7, reason: 'Synthetic payment correction' });
+  const editedPayment = await db.collection('documents').findOne({ id: paymentId }); assert.equal(displayDocumentNumber(editedPayment), 'WP1'); assert.equal(editedPayment.number, payment.number);
+  await payroll({ type: 'employee.archive', employeeId, expectedRevision: 0 });
+  await payroll({ type: 'employee.delete', employeeId, expectedRevision: 1, reason: 'Synthetic closure' });
+  const closure = await db.collection('documents').findOne({ employeeId, kind: 'employee-closure' }); assert.equal(displayDocumentNumber(closure), 'WC1'); assert.equal(closure.total, 33);
+  for (const source of [editedOpening, editedPayment, closure]) {
+    const proof = (await db.collection('auditEvents').find({ entityId: source.id }).toArray()).find(event => event.after?.revision === source.revision);
+    assert(proof); assert.equal(displayDocumentNumber(proof.after), displayDocumentNumber(source), 'The source audit already contains its issued voucher number');
+  }
   const before = await snapshot(db); await assignPendingVoucherNumbers(db); assert.deepEqual(await snapshot(db), before);
 });
 

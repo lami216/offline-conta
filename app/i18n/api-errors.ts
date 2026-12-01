@@ -9,6 +9,7 @@ const exactFrench: Record<string, string> = {
   "الفترة غير صالحة": "La période est invalide.",
   "قيمة التصفح غير صالحة": "La page demandée est invalide.",
   "غير مصرح": "Accès non autorisé.",
+  "تعذر حفظ ملف التقرير": "Impossible d’enregistrer le rapport.",
   "تعذر قراءة سجل النشاط": "Impossible de lire le journal des opérations.",
   "يجب اختيار وسيلة دفع صالحة": "Choisissez un moyen de paiement valide.",
   "بيانات رصيد الحساب غير صالحة": "Le solde du compte est invalide.",

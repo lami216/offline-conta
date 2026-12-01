@@ -91,6 +91,7 @@ async function main() {
   const account = await database.collection("paymentAccounts").findOne({ code: "cash" });
   await database.collection("paymentAccounts").updateOne({ id: account.id }, { $set: { balance: 1000, openingBalance: 1000, isActive: true } });
   const { execute, POST } = await import("../app/api/command/route.ts");
+  const { displayDocumentNumber } = await import("../lib/document-sequences.ts");
   const { GET } = await import("../app/api/bootstrap/route.ts");
   const { GET: historyGET } = await import("../app/api/history/route.ts");
   const { GET: activityGET } = await import("../app/api/activity/route.ts");
@@ -315,12 +316,12 @@ async function main() {
   await until(()=>cdp.evaluate('document.documentElement.lang==="ar"'),"Arabic worker actions restored");
   result.checkpoints.push("Actual UI deposit30 increases cash and worker balance");
   await fill("المبلغ", 7);
-  await cdp.evaluate("window.__payrollUi.action(" + JSON.stringify(deposit.number) + ',"تعديل")');
+  await cdp.evaluate("window.__payrollUi.action(" + JSON.stringify(displayDocumentNumber(deposit)) + ',"تعديل")');
   await until(() => cdp.evaluate('Boolean(document.querySelector(".app-confirm-dialog"))'), "unsaved editor confirmation");
   await cdp.evaluate('document.querySelector(".app-confirm-actions button:last-child").click()');
   assert.equal(await cdp.evaluate('document.querySelector(".employee-payment-panel input[type=number]").value'), "7");
   await expectState(-20, 880);
-  await cdp.evaluate("window.__payrollUi.action(" + JSON.stringify(deposit.number) + ',"تعديل")');
+  await cdp.evaluate("window.__payrollUi.action(" + JSON.stringify(displayDocumentNumber(deposit)) + ',"تعديل")');
   await until(() => cdp.evaluate('Boolean(document.querySelector(".app-confirm-dialog"))'), "confirmed editor replacement");
   await cdp.evaluate('document.querySelector(".app-confirm-actions button").click()');
   await until(() => cdp.evaluate('document.querySelector(".employee-payment-panel select")?.value==="deposit"'), "deposit edit direction");
@@ -337,7 +338,7 @@ async function main() {
   assert.equal(edit.revision, 1);
   result.checkpoints.push("History edits the deposit in place with its saved direction and exact cash delta");
   for (const [document, balance, cash] of [[edit, -50, 850], [withdrawal, 100, 1000]]) {
-    await cdp.evaluate("window.__payrollUi.action(" + JSON.stringify(document.number) + ',"إلغاء السند")');
+    await cdp.evaluate("window.__payrollUi.action(" + JSON.stringify(displayDocumentNumber(document)) + ',"إلغاء السند")');
     await until(() => cdp.evaluate('Boolean(document.querySelector(".app-confirm-dialog"))'), "void confirmation");
     await cdp.evaluate('document.querySelector(".app-confirm-actions button").click()');
     await expectState(balance, cash);
@@ -418,7 +419,6 @@ async function main() {
   const until=async(check,label)=>{const end=Date.now()+25000;while(Date.now()<end){if(await check())return;await new Promise(resolve=>setTimeout(resolve,50))}throw Error("Timed out waiting for "+label)};
   const click=selector=>evaluate('(()=>{const e=document.querySelector('+JSON.stringify(selector)+');if(!e||e.disabled)throw Error("Unavailable note control");e.click()})()');
   const fill=(selector,value)=>evaluate('(()=>{const e=document.querySelector('+JSON.stringify(selector)+');if(!e)throw Error("Missing note control");const p=e.tagName==="SELECT"?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(p,"value").set.call(e,'+JSON.stringify(value)+');e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))})()');
-  const {displayDocumentNumber}=await import("../lib/document-sequences.ts");
   const today=new Date().toISOString().slice(0,10),bootstrap=await (await fetch("http://127.0.0.1:"+server.address().port+"/api/bootstrap")).json();
   const warehouse=bootstrap.warehouses.find(row=>row.isSalesDefault&&!row.isArchived);assert(warehouse);
   const accountId=await command({type:"payment-account.create",name:"حساب مصفوفة ملاحظات السندات",openingBalance:2000});

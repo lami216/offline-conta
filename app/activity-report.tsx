@@ -191,11 +191,15 @@ export default function ActivityReport({ canExport, openDocument, outputDialog }
             ...rows.flatMap(row => changes(row).map(change => [...cells(row).slice(0, 4), change.label, change.before, change.after])),
           ] },
         ]);
-        await saveExcelFile(base, workbook);
+        const saved = await saveExcelFile(base, workbook);
+        if (!saved.ok && !saved.canceled) throw new Error(saved.error || "تعذر حفظ ملف التقرير");
       } else {
         flushSync(() => setPrintRows(rows));
         if (choice === "printer") await printPreparedReport();
-        else await savePreparedReportPdf(base);
+        else {
+          const saved = await savePreparedReportPdf(base);
+          if (!saved.ok && !saved.canceled) throw new Error(saved.error || "تعذر حفظ ملف التقرير");
+        }
       }
     } catch (problem) {
       if (!controller.signal.aborted) setError(problem instanceof Error ? problem.message : String(problem));

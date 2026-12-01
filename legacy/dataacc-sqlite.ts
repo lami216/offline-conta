@@ -116,8 +116,8 @@ async function executeLegacyImportPhaseWork(db:Db, bytes:Uint8Array, phase:Legac
 }
 
 /** Public phase boundary: every write in a phase commits together or is rolled back together. */
-export async function executeLegacyImportPhase(db:Db, bytes:Uint8Array, phase:LegacyImportPhase, stockPolicy:"current"|"imported"="current",accountBalancePolicy:AccountBalancePolicy="keep-current") {
- return db.transaction(()=>executeLegacyImportPhaseWork(db,bytes,phase,stockPolicy,accountBalancePolicy));
+export async function executeLegacyImportPhase(db:Db, bytes:Uint8Array, phase:LegacyImportPhase, stockPolicy:"current"|"imported"="current",accountBalancePolicy:AccountBalancePolicy="keep-current",afterWrite?:(result:LegacyPhaseResult)=>Promise<void>) {
+ return db.transaction(async()=>{const result=await executeLegacyImportPhaseWork(db,bytes,phase,stockPolicy,accountBalancePolicy);await afterWrite?.(result);return result;});
 }
 
 /** Compatibility helper for callers/tests; intentionally has no encompassing transaction. */

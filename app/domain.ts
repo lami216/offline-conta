@@ -112,6 +112,8 @@ export interface DocumentRecord {
   id: string;
   number: string;
   sequence?: number;
+  voucherPrefix?: string;
+  voucherSequence?: number;
   settlementSequence?: number;
   legacyBillCode?: string;
   kind: DocumentKind;
@@ -168,6 +170,7 @@ export interface DocumentRecord {
   partyBalanceAfter?: number;
   occurredAt: string;
   businessDate?: string;
+  invoiceDateVersion?: 1;
   recordedAt?: string;
   createdAt?: string;
   dailySequence?: number;
@@ -376,7 +379,7 @@ export function accountingMoney(value: number) {
 export function accountingPercent(value: number) {
   return western(formatAccountingPercentage(DISPLAY_LOCALE, value));
 }
-export function displayDocumentNumber(document: Pick<DocumentRecord, "number" | "sequence" | "kind">) {
+export function displayDocumentNumber(document: Pick<DocumentRecord, "number" | "sequence" | "kind" | "voucherPrefix" | "voucherSequence">) {
   return formatDocumentReference(document);
 }
 /** Accounting-backed inventory valuation. Manual pieceCost never silently becomes historical cost. */

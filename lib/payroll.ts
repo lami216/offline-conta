@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DbDocument as Row, SqliteDatabase, SqliteSession } from "./sqlite.ts";
 import { findActiveFinancialMovement, postFinancialMovement, reverseFinancialMovement } from "./transaction-lifecycle.ts";
+import { numberVoucherDocument } from "./document-sequences.ts";
 
 export class PayrollError extends Error {
   constructor(message: string, public status = 400, public blockers: Array<{ documentId: string; number: string }> = []) {
@@ -187,6 +188,7 @@ async function accrueEmployee(db: SqliteDatabase, employee: Employee, asOf: stri
       employeeId: employee.id, employeeName: employee.name, periodStart: period.startDate, periodEnd: period.endDate, dueDate: period.dueDate,
       businessDate: period.dueDate, occurredAt: iso(period.dueDate), total: amount(cents), amount: amount(cents), balanceDelta: amount(cents),
       agreementSnapshot: structuredClone(period.agreement), lines: [], createdAt: now.toISOString(), context };
+    Object.assign(document, await numberVoucherDocument(db, document));
     await db.collection("documents").insertOne(document);
     await changeBalance(db, employee, cents, now);
     await audit(db, "employee-accrual.automatic", null, document, now);

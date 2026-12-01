@@ -104,6 +104,7 @@ test('actual POST assigns sequential numbers to ordinary counts and a committed 
   const first = await ok(settlement(9)), body = settlement(8), key = randomUUID();
   const posted = await post(body, key); assert.equal(posted.status, 200, JSON.stringify(posted)); const second = posted.body.id;
   assert.deepEqual(await Promise.all([first, second].map(async id => (await document(id)).settlementSequence)), [1, 2]);
+  assert.deepEqual(await Promise.all([first, second].map(async id => displayDocumentNumber(await document(id)))), ['AD1', 'AD2']);
   assert.notEqual((await document(first)).number, (await document(second)).number);
   const count = changes(db), saved = await document(second), ledger = await unchangedLedger(db), audits = await stored(db, 'auditEvents');
   assert.deepEqual(await post(body, key), posted); assert.equal(changes(db), count); assert.deepEqual(await document(second), saved); assert.deepEqual(await unchangedLedger(db), ledger); assert.deepEqual(await stored(db, 'auditEvents'), audits);
@@ -131,11 +132,12 @@ test('a failed actual POST rolls back its number, audit and stock, and an identi
 test('authorized history searches both serial and original reference, and bootstrap/stock report project the serial without rewriting saved movement references', async () => {
   const id = await ok(settlement(9)), saved = await document(id), originalMovement = await db.collection('stockMovements').findOne({ documentId: id });
   await db.collection('documents').updateOne({ id }, { $set: { settlementSequence: 765432 } }); await backfillStockSettlementSequences(db);
-  for (const q of ['765432', saved.number]) { const response = await historyGET(new Request(origin + '/api/history?resource=documents&q=' + encodeURIComponent(q), { headers: headers() })); assert.equal(response.status, 200); assert((await response.json()).rows.some(row => row.id === id)); }
-  const bootstrap = await bootstrapGET(new Request(origin + '/api/bootstrap', { headers: headers() })); assert.equal(bootstrap.status, 200); const data = await bootstrap.json(), movement = data.movements.find(row => row.documentId === id); assert.equal(movement.documentNumber, '765432'); assert.equal(movement.documentReference, saved.number);
-  const history = await historyGET(new Request(origin + '/api/history?resource=stockMovements', { headers: headers() })); assert.equal(history.status, 200); assert.equal((await history.json()).rows.find(row => row.documentId === id).documentNumber, '765432');
-  const response = await reportsGET(new Request(origin + '/api/reports?type=stock&allTime=true&unpaged=true', { headers: headers() })); assert.equal(response.status, 200); const report = await response.json(), reported = report.rows.find(row => row.documentId === id); assert.equal(reported.documentNumber, '765432'); assert.equal(reported.documentReference, saved.number); assert.equal(reported.movementType, 'adjustment');
-  assert.equal(displayStockMovementDocumentNumber(originalMovement, await document(id)), '765432'); assert.deepEqual(await db.collection('stockMovements').findOne({ documentId: id }), originalMovement);
+  const short = displayDocumentNumber(await document(id)); assert.equal(short, 'AD1');
+  for (const q of ['765432', short, saved.number]) { const response = await historyGET(new Request(origin + '/api/history?resource=documents&q=' + encodeURIComponent(q), { headers: headers() })); assert.equal(response.status, 200); assert((await response.json()).rows.some(row => row.id === id)); }
+  const bootstrap = await bootstrapGET(new Request(origin + '/api/bootstrap', { headers: headers() })); assert.equal(bootstrap.status, 200); const data = await bootstrap.json(), movement = data.movements.find(row => row.documentId === id); assert.equal(movement.documentNumber, short); assert.equal(movement.documentReference, saved.number);
+  const history = await historyGET(new Request(origin + '/api/history?resource=stockMovements', { headers: headers() })); assert.equal(history.status, 200); assert.equal((await history.json()).rows.find(row => row.documentId === id).documentNumber, short);
+  const response = await reportsGET(new Request(origin + '/api/reports?type=stock&allTime=true&unpaged=true', { headers: headers() })); assert.equal(response.status, 200); const report = await response.json(), reported = report.rows.find(row => row.documentId === id); assert.equal(reported.documentNumber, short); assert.equal(reported.documentReference, saved.number); assert.equal(reported.movementType, 'adjustment');
+  assert.equal(displayStockMovementDocumentNumber(originalMovement, await document(id)), short); assert.deepEqual(await db.collection('stockMovements').findOne({ documentId: id }), originalMovement);
   const count = changes(db), anonymous = await historyGET(new Request(origin + '/api/history?resource=documents')); assert.equal(anonymous.status, 401); assert.equal(changes(db), count);
 });
 
@@ -151,7 +153,7 @@ test('actual POST opening-correction blocker identifies the later count by its s
   const before = await snapshot(), rejected = await post({ type: 'opening-stock-correction.void', documentId: correction.id });
   assert.equal(rejected.status, 409); assert.equal(rejected.body.code, 'OPENING_CORRECTION_BLOCKED'); assert.equal(rejected.body.blockers.length, 1);
   const blocker = rejected.body.blockers[0];
-  assert.deepEqual([blocker.documentId, blocker.documentNumber, blocker.documentReference, blocker.kind, blocker.status], [countId, '1', countDocument.number, 'adjustment', 'posted']);
+  assert.deepEqual([blocker.documentId, blocker.documentNumber, blocker.documentReference, blocker.kind, blocker.status], [countId, displayDocumentNumber(countDocument), countDocument.number, 'adjustment', 'posted']);
   assert.deepEqual(blocker.warehouses.map(row => [row.warehouseId, row.quantityDelta]), [['w', -5]]);
   assert.deepEqual(await snapshot(), before);
   await ok({ type: 'adjustment.void', documentId: countId }); await ok({ type: 'opening-stock-correction.void', documentId: correction.id });

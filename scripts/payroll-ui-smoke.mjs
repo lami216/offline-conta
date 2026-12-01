@@ -93,6 +93,7 @@ async function main() {
   const { execute, POST } = await import("../app/api/command/route.ts");
   const { GET } = await import("../app/api/bootstrap/route.ts");
   const { GET: historyGET } = await import("../app/api/history/route.ts");
+  const { GET: activityGET } = await import("../app/api/activity/route.ts");
   const { GET: reportsGET } = await import("../app/api/reports/route.ts");
   const { GET: productOpeningGET } = await import("../app/api/product-opening/route.ts");
   const bootstrapCheck = await GET(new Request("http://127.0.0.1:3219/api/bootstrap"));
@@ -107,7 +108,8 @@ async function main() {
     import React,{useCallback,useEffect,useRef,useState} from "react";
     import{createRoot}from"react-dom/client";
     import EmployeesPage from "./app/employees-page";
-    import{Parties,PartyPage,Reports,Expenses,Pos,Purchases,Warehouses,Products,Adjustment,Records,Banks,DocumentDetail}from"./app/conta-app";
+    import ActivityReport from "./app/activity-report";
+    import{Parties,PartyPage,Reports,Expenses,Pos,Purchases,Warehouses,Products,Adjustment,Records,Banks,DocumentDetail,OutputChoiceDialog}from"./app/conta-app";
     import{LocaleProvider,useI18n}from"./app/i18n/provider";
     import{ConfirmationProvider,useAppConfirm}from"./app/app-confirm";
     import{requestEditorReplacement}from"./app/editor-replacement";
@@ -122,7 +124,7 @@ async function main() {
       const refresh=async()=>{const response=await fetch("/api/bootstrap"),value=await response.json();if(!response.ok)throw new Error(value.error||"Bootstrap failed");setData(value)};
       useEffect(()=>{void refresh().catch(error=>{window.__smokeError=error.stack;console.error(error)})},[]);
       useEffect(()=>{
-        window.__smokeSetView=async next=>{if(!await prepare())return false;await refresh();setStatementPreviewId(null);setView(next);document.getElementById("root").className="app-shell section-"+(next.startsWith("bank-")?"banks":["party-ledger","expense-report","overview","stock-report","financial-report","sales-report"].includes(next)?"reports":next==="party-detail"?"customers":next==="sale"?"pos":next==="purchase"?"purchases":next);return true};
+        window.__smokeSetView=async next=>{if(!await prepare())return false;await refresh();setStatementPreviewId(null);setView(next);document.getElementById("root").className="app-shell section-"+(next.startsWith("bank-")?"banks":["party-ledger","expense-report","overview","stock-report","financial-report","sales-report","activity-report"].includes(next)?"reports":next==="party-detail"?"customers":next==="sale"?"pos":next==="purchase"?"purchases":next);return true};
         window.__smokeSetLocale=setLocale;
         window.__smokeOpenNoteDocument=async id=>{if(!await prepare())return false;await refresh();setStatementPreviewId(id);return true};
         window.__smokeEditExpense=async id=>{if(!await prepare())return false;await refresh();setView("expenses");setExpenseEditId(id);document.getElementById("root").className="app-shell section-expenses";return true};
@@ -144,6 +146,7 @@ async function main() {
       if(statementDocument)return <DocumentDetail document={statementDocument} data={data} close={()=>setStatementPreviewId(null)}/>;
       if(view==="bank-adjustment"||view==="bank-movements")return <Banks data={data} run={run} openDoc={id=>{window.__openedPayrollDocument=id;setStatementPreviewId(id)}} openSource={target=>{window.__openedReportSource=target}} tab={view==="bank-adjustment"?"adjustment":"movements"} sourceRequest={null} clearSourceRequest={()=>{}} registerEditorGuard={register} prepareEditorReplacement={prepare}/>;
       if(view==="financial-report")return <Reports data={data} openDoc={openDoc} openSource={target=>{window.__openedReportSource=target}} type="financial" sourceRequest={null} clearSourceRequest={()=>{}}/>;
+      if(view==="activity-report")return <ActivityReport canExport openDocument={openDoc} outputDialog={props=><OutputChoiceDialog {...props}/>}/>;
       if(view==="sales-report")return <Reports data={data} openDoc={openDoc} openSource={target=>{window.__openedReportSource=target}} type="sales" sourceRequest={null} clearSourceRequest={()=>{}}/>;
       if(view==="customers"||view==="suppliers"||view==="traders")return <Parties key={view} partyType={view==="customers"?"customer":view==="traders"?"trader":"supplier"} data={data} run={run} openParty={party=>{window.__openedParty=party.id;setSelectedPartyId(party.id);setView("party-detail")}} canEdit canDelete registerEditorGuard={register} prepareEditorReplacement={prepare}/>;
       if(view==="party-detail"){const party=data.parties.find(row=>row.id===selectedPartyId);return party?<PartyPage key={party.id} party={party} data={data} run={run} openDoc={openDoc} editRequest={null} clearEditRequest={()=>{}} registerEditorGuard={register} prepareEditorReplacement={prepare}/>:<p>Missing synthetic party</p>}
@@ -164,7 +167,7 @@ async function main() {
   const bundled = await build({
     absWorkingDir: source, stdin: { contents: entry, resolveDir: source, loader: "tsx" },
     bundle: true, platform: "browser", format: "iife", write: false, jsx: "automatic",
-    plugins:[{name:"ci-only-component-exports",setup(builder){builder.onLoad({filter:/[\\/]app[\\/]conta-app\.tsx$/},args=>({contents:fs.readFileSync(args.path,"utf8")+"\nexport { Parties, PartyPage, Reports, Expenses, Pos, Purchases, Warehouses, Products, Adjustment, Records, Banks, DocumentDetail };\n",loader:"tsx",resolveDir:path.dirname(args.path)}))}}],
+    plugins:[{name:"ci-only-component-exports",setup(builder){builder.onLoad({filter:/[\\/]app[\\/]conta-app\.tsx$/},args=>({contents:fs.readFileSync(args.path,"utf8")+"\nexport { Parties, PartyPage, Reports, Expenses, Pos, Purchases, Warehouses, Products, Adjustment, Records, Banks, DocumentDetail, OutputChoiceDialog };\n",loader:"tsx",resolveDir:path.dirname(args.path)}))}}],
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
   });
   const script = bundled.outputFiles[0].contents;
@@ -194,6 +197,7 @@ async function main() {
         ...(request.method === "POST" ? { body: Buffer.concat(chunks) } : {}),
       });
       const value = request.url === "/api/bootstrap" ? await GET(webRequest) :
+        request.url.startsWith("/api/activity?") ? await activityGET(webRequest) :
         request.url.startsWith("/api/history?") ? await historyGET(webRequest) :
         request.url.startsWith("/api/reports?") ? await reportsGET(webRequest) :
         request.url?.startsWith("/api/product-opening?") ? await productOpeningGET(webRequest) :
@@ -401,6 +405,9 @@ async function main() {
   result.checkpoints.push(...result.partyLedgerBalances.checkpoints);
   const {runTraderScenarios}=await import("./trader-ui-scenarios.mjs");
   result.traders=await runTraderScenarios({cdp,origin:base,command,database,screenshot});
+
+  const {runInvoiceActivityScenarios}=await import("./invoice-activity-ui-scenarios.mjs");
+  result.invoiceActivity=await runInvoiceActivityScenarios({cdp,origin:base,command,database,screenshot});
   result.checkpoints.push(...result.traders.checkpoints);
   assert.deepEqual(cdp.errors, []);
   result.status = "passed";

@@ -2,11 +2,12 @@ import { requireValidLicense } from "../../../lib/license.ts";
 import { getDatabase } from "../../../lib/sqlite.ts";
 import { getPrincipalFromRequest, hasCapability, type Capability } from "../../../lib/auth.ts";
 import { canReadDocument, canReadDocumentKind, resolveCurrentPartyName } from "../../../lib/document-read-model.ts";
+import { invoiceEffectiveDay } from "../../../lib/invoice-dates.ts";
 import { resolvePartyType } from "../../domain.ts";
 import { validateRequiredDateRange } from "../../date-range-validation.ts";
 import { classifyStockMovementType, collapseLegacyStockEditMovements } from "../../stock-movement.ts";
 
-import { ensureStockSettlementNumberingReady, displayStockMovementDocumentNumber } from "../../../lib/document-sequences.ts";
+import { ensureStockSettlementNumberingReady, displayStockMovementDocumentNumber, displayFinancialMovementDocumentNumber, documentReferenceSearchValues } from "../../../lib/document-sequences.ts";
 
 const bounded = (value:string|null, fallback:number, max:number) => {
   const parsed=Number(value);return Number.isInteger(parsed)&&parsed>0?Math.min(parsed,max):fallback;
@@ -39,7 +40,8 @@ export async function GET(request:Request){
  if(from||to){
    const start=from?.slice(0,10)??to!.slice(0,10),end=to?.slice(0,10)??from!.slice(0,10);
    if(validateRequiredDateRange(start,end))return Response.json({error:"الفترة غير صالحة"},{status:400});
-   query.occurredAt={...(from?{$gte:`${start}T00:00:00.000Z`}:{}),...(to?{$lte:`${end}T23:59:59.999Z`}:{})};
+   const actual = { occurredAt: { ...(from ? { $gte: `${start}T00:00:00.000Z` } : {}), ...(to ? { $lte: `${end}T23:59:59.999Z` } : {}) } };
+   Object.assign(query, resource === "documents" ? { $or: [actual, { invoiceDateVersion: 1, businessDate: { ...(from ? { $gte: start } : {}), ...(to ? { $lte: end } : {}) } }] } : actual);
  }
  const db=await getDatabase();await ensureStockSettlementNumberingReady(db);const collection=db.collection(resource);
  if(resource==="documents"){
@@ -53,7 +55,11 @@ export async function GET(request:Request){
    const currentPartyNames=new Map(parties.map(party=>[String(party.id??party._id??""),String(party.name??"")] as const));
    const access={...coarseAccess,customerPartyIds,supplierPartyIds,traderPartyIds};
    const authorized=candidates.filter(document=>reportDocumentLookup||canReadDocument(document,access)).filter(document=>document.kind!=="employee-opening"||hasCapability(principal,"employees.view")).map(document=>resolveCurrentPartyName(document,currentPartyNames));
-   const visible=search?authorized.filter(document=>[document.number,document.sequence,document.settlementSequence,document.legacyBillCode,document.partyName,document.title,document.kind,document.status].map(value=>String(value??"")).join(" ").toLocaleLowerCase().includes(search)):authorized;
+   const visible=authorized.filter(document=>{
+     const day = invoiceEffectiveDay(document);
+     return (!from || day >= from.slice(0, 10)) && (!to || day <= to.slice(0, 10)) &&
+       (!search || [...documentReferenceSearchValues(document), document.partyName, document.title, document.kind, document.status].join(" ").toLocaleLowerCase().includes(search));
+   });
    const total=visible.length,rows=visible.slice((page-1)*pageSize,page*pageSize);
    return Response.json({resource,page,pageSize,total,totalPages:Math.ceil(total/pageSize),rows:rows.map(({_id,...row})=>({id:row.id??String(_id),...row}))});
  }
@@ -66,5 +72,8 @@ export async function GET(request:Request){
    return Response.json({resource,page,pageSize,total,totalPages:Math.ceil(total/pageSize),rows});
  }
  const total=await collection.countDocuments(query),rows=await collection.find(query).sort({occurredAt:-1,id:-1}).skip((page-1)*pageSize).limit(pageSize).toArray();
- return Response.json({resource,page,pageSize,total,totalPages:Math.ceil(total/pageSize),rows:rows.map(({_id,...row})=>({id:row.id??String(_id),...row}))});
+ const linkedIds = [...new Set(rows.map(row => String(row.documentId ?? "")).filter(Boolean))];
+ const linked = linkedIds.length ? await db.collection("documents").find({ id: { $in: linkedIds } }).project({id:1,kind:1,number:1,sequence:1,voucherPrefix:1,voucherSequence:1}).toArray() : [];
+ const linkedById = new Map(linked.map(row => [String(row.id), row]));
+ return Response.json({resource,page,pageSize,total,totalPages:Math.ceil(total/pageSize),rows:rows.map(({_id,...row})=>({id:row.id??String(_id),...row,documentReference:row.documentNumber,documentNumber:displayFinancialMovementDocumentNumber(row,linkedById.get(String(row.documentId)))}))});
 }

@@ -23,10 +23,10 @@ async function fixture(t) {
 
 test('v8 upgrade adds worker storage without changing existing accounting, and schema1 old backups remain restorable', async t => {
   const f = await fixture(t), before = await f.snapshot();
-  f.db.native.exec('DROP TABLE employees; DROP INDEX payroll_period_unique; DELETE FROM schema_migrations WHERE version=9;');
+  f.db.native.exec('DROP TABLE employees; DROP INDEX payroll_period_unique; DELETE FROM schema_migrations WHERE version>=9;');
   ensureDatabaseSchema(f.db);
   ensureDatabaseSchema(f.db);
-  assert.equal(f.db.native.prepare('SELECT max(version) version FROM schema_migrations').get().version, 9);
+  assert.equal(f.db.native.prepare('SELECT max(version) version FROM schema_migrations').get().version, 10);
   assert.equal(await f.db.collection('employees').countDocuments(), 0);
   assert.deepEqual(await f.snapshot(), before);
   const old = await createNativeBackup(f.db);

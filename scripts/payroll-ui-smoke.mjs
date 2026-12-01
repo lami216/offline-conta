@@ -8,6 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { build } from "esbuild";
 import { inflateRawSync } from "node:zlib";
 import { assertControlBounds, captureControlLayouts } from "./ui-control-bounds.mjs";
+import { displayDocumentNumber } from "../lib/document-sequences.ts";
 
 if (process.env.CI !== "true" || process.env.GITHUB_ACTIONS !== "true" || process.platform !== "win32") {
   throw new Error("This smoke check runs only in GitHub Actions on Windows.");
@@ -91,7 +92,6 @@ async function main() {
   const account = await database.collection("paymentAccounts").findOne({ code: "cash" });
   await database.collection("paymentAccounts").updateOne({ id: account.id }, { $set: { balance: 1000, openingBalance: 1000, isActive: true } });
   const { execute, POST } = await import("../app/api/command/route.ts");
-  const { displayDocumentNumber } = await import("../lib/document-sequences.ts");
   const { GET } = await import("../app/api/bootstrap/route.ts");
   const { GET: historyGET } = await import("../app/api/history/route.ts");
   const { GET: activityGET } = await import("../app/api/activity/route.ts");

@@ -51,7 +51,17 @@ try {
   const plan = await json(await call("/api/settings/restore/preview", source));
   assert.equal(plan.sourceFormat, "alkarna-web-backup"); assert.equal(plan.preservesDesktopUsers, true);
   assert.equal(plan.counts.products, raw.state.products.length); assert.equal(plan.counts.parties, raw.state.parties.length);
-  assert.deepEqual((await json(await call("/api/settings/backup"))).collections, before.collections, "Preview cannot mutate existing data");
+  const afterPreview = await json(await call("/api/settings/backup"));
+  const { auditEvents: priorAudit, ...originalCollections } = before.collections;
+  const { auditEvents: laterAudit, ...previewCollections } = afterPreview.collections;
+  assert.deepEqual(previewCollections, originalCollections, "Preview cannot mutate existing data");
+  const knownAuditIds = new Set(priorAudit.map(row => row.id));
+  assert.deepEqual(laterAudit.filter(row => knownAuditIds.has(row.id)), priorAudit, "Preview leaves all previous history intact");
+  const added = laterAudit.filter(row => !knownAuditIds.has(row.id));
+  assert.equal(added.length, 1, "Only the explicit backup download is journaled");
+  assert.deepEqual([added[0].action, added[0].operation, added[0].reference], [
+    "activity.operation", "backup.export", before.createdAt,
+  ]);
   assert.equal((await call("/api/settings/restore", source, { origin: "https://foreign.invalid" })).status, 403);
   const restored = await call("/api/settings/restore", source);
   assert.equal((await json(restored)).sessionReset, true); assert.match(restored.headers.get("set-cookie"), /Max-Age=0/);

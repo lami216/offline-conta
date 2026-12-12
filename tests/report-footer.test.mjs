@@ -95,8 +95,8 @@ test("expense screen, printable output and export share columns without the reti
   assert.doesNotMatch(expenseColumns, /recurring|\["[^"]+",tr\("النوع"\)/);
   assert.match(expenseColumns, /expenseCategory/);
   assert.doesNotMatch(voucher, /recurringId|مصروف متكرر/);
-  assert.match(ui, /printTable=reportTableModel\(reportColumns\(/);
-  assert.match(ui, /buildReportFooterMetrics\(\{type,result:printResult/);
+  assert.match(ui, /printTable\s*=\s*reportTableModel\(reportColumns\(/);
+  assert.match(ui, /buildReportFooterMetrics\(\{\s*type,\s*result:\s*printResult/);
   const metrics = buildReportFooterMetrics({
     type: "expenses",
     result: result({ total: 600, count: 3, recurringTotal: 300, nonrecurringTotal: 300 }),

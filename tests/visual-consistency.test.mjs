@@ -120,7 +120,7 @@ test("focused banking and transaction editor regressions stay explicit", () => {
   for (const label of ["manual-deposit", "opening-balance"]) assert.match(banks, new RegExp(label));
   assert.match(app, /label: "السحب والإيداع"/);
   assert.match(app, /!\["opening-balance","opening-balance-correction"\]\.includes\(m\.type\)/);
-  assert.match(bootstrap, /nonOperatingTypes=new Set\(\["opening-balance","opening-balance-correction"\]\)/);
+  assert.match(bootstrap, /countsTowardBankIncomeOrExpenses\(/);
   const purchase = between("function Purchases", "function Expenses");
   assert.doesNotMatch(purchase, /purchase-locked|تأكيد المورد|تعديل المورد|disabled=\{!locked/);
   assert.match(purchase, /disabled=\{!warehouseId \|\| !lines\.length \|\| \(payment === "note" \? !partyId : !payment\)\}/);
@@ -224,9 +224,9 @@ test("party financial summaries use explicit business-semantic tones", () => {
   assert.match(parties, /partyTradeMetrics/);
   assert.match(party, /data\.partyFinancialSummaries/);
   assert.match(party, /partyTradeMetrics/);
-  assert.match(parties, /grossProfit.*metric-positive.*grossProfit.*metric-negative.*metric-neutral/);
+  assert.doesNotMatch(parties, /grossProfit/);
   assert.match(party, /PartyMetricStrip.*cashIn.*cashOut/s);
-  assert.match(party, /grossProfit.*positive.*grossProfit.*negative.*neutral/);
+  assert.doesNotMatch(party, /grossProfit/);
   assert.match(parties, /balance>0\?"positive":balance<0\?"negative"/);
   assert.match(css, /\.party-trade-metrics b\{[^}]*font-size:16px/);
   assert.match(css, /\.metric-positive,.metric-positive b\{color:#15803d/);
@@ -243,7 +243,7 @@ test("account overview is accounts-only, global, and uses a two-region semantic 
   assert.equal((banks.match(/className="bank-summary"/g) ?? []).length, 1);
   assert.match(banks, /accountSummary=useMemo\(\(\)=>bankScopeMetrics\(data\.paymentAccounts,data\.financialMovements,data\.parties\)/);
   assert.doesNotMatch(banks, /accountSummary=bankScopeMetrics\([^;]*movementScope|accountSummary=bankScopeMetrics\([^;]*accountFilter|accountSummary=bankScopeMetrics\([^;]*typeFilter/);
-  assert.match(banks, /movements=useMemo\(\(\)=>tab==="movements"\?filterFinancialMovements\(operationalMovements,movementScope\.period,accountFilter,typeFilter\):\[\]/);
+  assert.match(banks, /movements=useMemo\(\(\)=>tab==="movements"\?filterFinancialMovements\(operationalMovements,movementScope\.period,accountFilter,typeFilter,accountsByReference\):\[\]/);
   assert.match(accounts, /account\.balance>0\?"metric-positive":account\.balance<0\?"metric-negative":"metric-neutral"/);
   assert.match(accounts, /إجمالي المداخيل<\/small><MoneyValue value=\{accountSummary\.income\}/);
   assert.match(css, /\.bank-tab-accounts\{[^}]*grid-template-columns:minmax\(0,2fr\) minmax\(280px,1fr\)/);

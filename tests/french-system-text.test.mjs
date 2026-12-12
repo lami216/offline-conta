@@ -24,7 +24,7 @@ test("financial audit and reports use semantic identity instead of translating a
   assert.match(app, /movement\.partyId == null && kind==="purchase"/);
   assert.match(app, /<td>\{financialMovementPartyName\(row\)\}<\/td>/);
   assert.match(reports, /partyId:String\(document\.partyId\?\?""\)/);
-  assert.match(reports, /partyId:String\(row\.partyId\?\?""\)/);
+  assert.match(reports, /partyId:\s*String\(row\.partyId\s*\?\?\s*""\)/);
   assert.match(app, /if\(!partyId&&type==="sales"\)return tr\("بيع مباشر"\)/);
   assert.match(app, /if\(!partyId&&type==="purchases"\)return tr\("شراء مباشر"\)/);
 });

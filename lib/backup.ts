@@ -1,7 +1,7 @@
 import { recoverHistoricalSaleCosts } from "./sale-cost-recovery.ts";
 import { recoverHistoricalStockData } from "./stock-data-recovery.ts";
 import type { SqliteSession as ClientSession, SqliteDatabase as Db, DbDocument as Document } from "./sqlite.ts";
-import { ensureDatabaseSchema } from "./sqlite.ts";
+import { ensureDatabaseSchema, repairLegacyPartyIds } from "./sqlite.ts";
 import { rebuildDocumentSequenceCounters } from "./document-sequences.ts";
 import { EJSON } from "bson";
 import { resolvePartyType } from "../app/domain.ts";
@@ -12,6 +12,7 @@ import { convertMobileBackup } from "./mobile-backup.ts";
 import { MOBILE_BUSINESS_FORMAT, readMobileBusinessBackup } from "./mobile-business-backup.ts";
 import { activityAuditCursor, activityForRestore, systemActivityAfter, validateActivityRecords } from "./activity.ts";
 import { assertInvoiceDateSnapshot } from "./invoice-dates.ts";
+import { assertOperationDateSnapshot } from "./operation-dates.ts";
 import { validateVoucherNumberingSnapshot } from "./document-sequences.ts";
 
 export const BACKUP_SCHEMA_VERSION = 1;
@@ -72,6 +73,9 @@ export function validateInvariants(b: ContaBackup) {
   validateActivityRecords(b.collections.auditEvents);
   validateVoucherNumberingSnapshot(b.collections.documents,b.collections.financialMovements);
   for(const document of b.collections.documents)assertInvoiceDateSnapshot(document);
+  for (const name of ["documents", "stockMovements", "financialMovements", "accountTransfers"] as const) {
+    for (const row of b.collections[name]) assertOperationDateSnapshot(row);
+  }
   validatePayrollSnapshot(b.collections.employees??[], b.collections.documents, b.collections.financialMovements, b.collections.auditEvents);
   const products=unique(b.collections.products,"id","معرف المنتج"),categories=unique(b.collections.productCategories??[],"id","معرف الفئة"),warehouses=new Set(b.collections.warehouses.map(w=>String(w._id??w.id))),accounts=unique(b.collections.paymentAccounts,"id","معرف الحساب");
   const expenseCategories=unique(b.collections.expenseCategories??[],"id","معرف فئة المصروف");
@@ -175,6 +179,7 @@ export async function restoreNativeBackup(db: Db, backup: ContaBackup, session: 
   validateInvariants(await createNativeBackup(db));
 }
 export async function ensureLegacyCompatibility(db: Db, session?: ClientSession) {
+  repairLegacyPartyIds(db);
   const parties=await db.collection("parties").find({}, {session}).toArray();
   for(const party of parties)if(!party.partyType)await db.collection("parties").updateOne({_id:party._id},{$set:{partyType:resolvePartyType(party)}},{session});
   const sales=await db.collection("documents").find({kind:"sale"},{session}).sort({businessDate:1,occurredAt:1,id:1}).toArray(),used=new Map<string,Set<number>>();

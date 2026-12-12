@@ -2,12 +2,12 @@ import {reportCostUnknown} from "./report-cost-status.ts";
 import { reportNumber, type ReportResponse, type ReportType, type SummaryTone } from "./report-types.ts";
 
 export type ReportFooterMetric = { key: string; label: string; value: number; tone: SummaryTone; format?: "number" | "percent"; note?: string; uncertain?: boolean };
-type FooterContext = { type: ReportType; result: ReportResponse; productFiltered?: boolean; salesByProduct?: boolean; partyType?: "employee" | "customer" | "supplier" | "trader"; translate?: (label: string) => string };
+type FooterContext = { type: ReportType; result: ReportResponse; productFiltered?: boolean; salesByProduct?: boolean; financialSourceFiltered?: boolean; financialNotes?: boolean; partyType?: "employee" | "customer" | "supplier" | "trader"; translate?: (label: string) => string };
 const signed = (value: number): SummaryTone => value > 0 ? "positive" : value < 0 ? "negative" : "neutral";
 const metric = (summary: ReportResponse["summary"], key: string, label: string, tone: SummaryTone, format?: "number" | "percent", note?: string): ReportFooterMetric => ({ key, label, value: reportNumber(summary[key]), tone, format, note, ...(reportCostUnknown(key,summary)?{uncertain:true}:{}) });
 
 /** Explicit accounting conclusions for each ordinary report; overview owns its summary strip. */
-export function buildReportFooterMetrics({ type, result, productFiltered = false, salesByProduct = false, partyType, translate = value => value }: FooterContext): ReportFooterMetric[] {
+export function buildReportFooterMetrics({ type, result, productFiltered = false, salesByProduct = false, financialSourceFiltered = false, financialNotes = false, partyType, translate = value => value }: FooterContext): ReportFooterMetric[] {
   const s = result.summary, t = translate;
   if (type === "sales" && salesByProduct) return [metric(s,"soldProducts",t("عدد المنتجات المباعة"),"neutral","number"),metric(s,"soldQuantity",t("إجمالي الكمية المباعة"),"neutral","number"),metric(s,"netSales",t("صافي المبيعات"),"positive")];
   if (type === "sales") return [metric(s,"netSales",t("صافي المبيعات"),"positive"),metric(s,"cost",t("تكلفة البضاعة المباعة"),"negative"),metric(s,"profit",t("ربح المبيعات"),signed(reportNumber(s.profit))),metric(s,"margin",t("هامش ربح المبيعات %"),signed(reportNumber(s.margin)),"percent")];
@@ -41,6 +41,17 @@ export function buildReportFooterMetrics({ type, result, productFiltered = false
       ...closing,
     ];
   }
+  if (type === "financial" && financialNotes) return [
+    metric(s, "receivable", t("financialNotes.currentReceivable"), "positive"),
+    metric(s, "payable", t("financialNotes.currentPayable"), "negative"),
+    metric(s, "periodReceivable", t("financialNotes.periodReceivable"), "positive"),
+    metric(s, "periodPayable", t("financialNotes.periodPayable"), "negative"),
+  ];
+  if (type === "financial" && financialSourceFiltered) return [
+    metric(s, "incoming", t("financialSources.totalIncoming"), "positive"),
+    metric(s, "outgoing", t("financialSources.totalOutgoing"), "negative"),
+    metric(s, "balanceNet", t("صافي الحركة"), signed(reportNumber(s.balanceNet))),
+  ];
   if (type === "financial") return [metric(s,"businessIncoming",t("المقبوضات التشغيلية"),"positive"),metric(s,"businessOutgoing",t("المدفوعات التشغيلية"),"negative"),metric(s,"businessNet",t("صافي التدفق التشغيلي"),signed(reportNumber(s.businessNet))),metric(s,"balanceNet",t("صافي تغير الأرصدة خلال الفترة"),signed(reportNumber(s.balanceNet)))];
   if (type === "expenses") return [metric(s,"recurringTotal",t("إجمالي المصاريف المتكررة"),"negative"),metric(s,"nonrecurringTotal",t("إجمالي المصاريف غير المتكررة"),"negative")];
   if (type === "profit") return [metric(s,"revenue",t("صافي المبيعات"),"positive"),metric(s,"cost",t("تكلفة البضاعة المباعة"),"negative"),metric(s,"profit",t("ربح المبيعات"),signed(reportNumber(s.profit))),metric(s,"margin",t("هامش ربح المبيعات %"),signed(reportNumber(s.margin)),"percent")];

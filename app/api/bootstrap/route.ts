@@ -11,7 +11,9 @@ import { productsWithCurrentCosts } from "../../../lib/product-cost.ts";
 import { getInvoiceBranding } from "../../../lib/invoice-branding";
 import { getCurrencySettings } from "../../../lib/currency-settings";
 import { classifyStockMovementType, collapseLegacyStockEditMovements } from "../../stock-movement";
-import { canReadOperationalDocument, isEffectiveFinancialMovement, resolveCurrentPartyName } from "../../../lib/document-read-model";
+import { accountTransferForMovement, accountTransfersByDocumentReference, canReadOperationalDocument, financialMovementStatement, financialTransferStatement, isAccountTransferMovement, isEffectiveFinancialMovement, resolveCurrentPartyName, withLegacyFinancialDocumentNotes } from "../../../lib/document-read-model";
+import { financialOperationDates, stockMovementOperationDates } from "../../../lib/operation-dates.ts";
+import { countsTowardBankIncomeOrExpenses, financialMovementKind, paymentAccountsByReference } from "../../bank-filters";
 
 export async function GET(request: Request) {const licenseDenied=await requireValidLicense();if(licenseDenied)return licenseDenied;
   const principal=await getPrincipalFromRequest(request);if(!principal)return Response.json({error:"غير مصرح"},{status:401});
@@ -35,20 +37,38 @@ export async function GET(request: Request) {const licenseDenied=await requireVa
     const cleanProducts = clean(await productsWithCurrentCosts(db, products, postedCostDocuments)).map(product => ({ ...product, wholesalePrice: (product as Record<string, unknown>).wholesalePrice ?? null, expiryDate: (product as Record<string, unknown>).expiryDate ?? null, note: (product as Record<string, unknown>).note ?? null, categoryId: (product as Record<string, unknown>).categoryId ?? null }));
     const cleanCategories = clean(categories).map(category => { const item = category as Record<string, unknown>; return { id: String(item.id ?? ""), name: String(item.name ?? "") }; }).filter(category => category.id && category.name);
     const documentHints = new Map(documents.map(document => [String(document.id ?? document._id ?? ""), document]));
-    const cleanMovements = collapseLegacyStockEditMovements(clean(movements as Array<Record<string, unknown>>).map((movement: Record<string, unknown>) => ({ ...movement, documentReference: movement.documentNumber, documentNumber: displayStockMovementDocumentNumber(movement, documentHints.get(String(movement.documentId ?? ""))), type: classifyStockMovementType(movement.type, documentHints.get(String(movement.documentId ?? ""))) })));
-    const effectiveFinancialMovements=(financialMovements as Array<Record<string,unknown>>).filter(isEffectiveFinancialMovement).map<Record<string, unknown>>(movement => ({
-      ...movement, documentReference: movement.documentNumber,
-      documentNumber: displayFinancialMovementDocumentNumber(movement, documentHints.get(String(movement.documentId ?? ""))),
+    const cleanMovements = collapseLegacyStockEditMovements(clean(movements).map((movement: Record<string, unknown>) => {
+      const document = documentHints.get(String(movement.documentId ?? ""));
+      return { ...movement, ...stockMovementOperationDates(movement, document), documentReference: movement.documentNumber,
+        documentNumber: displayStockMovementDocumentNumber(movement, document), type: classifyStockMovementType(movement.type, document) };
     }));
+    const effectiveFinancialMovements = financialMovements.filter(isEffectiveFinancialMovement).map<Record<string, unknown>>(movement => {
+      const document = documentHints.get(String(movement.documentId ?? ""));
+      return { ...movement, documentReference: movement.documentNumber, ...financialOperationDates(movement, document),
+        documentNumber: displayFinancialMovementDocumentNumber(movement, document) };
+    });
     const partyMetricDocuments=(documents as Array<Record<string,unknown>>).filter(document=>["sale","return","purchase"].includes(String(document.kind)));
     const effectivePartyMetricMovements=effectiveFinancialMovements.filter(movement=>typeof movement.partyId==="string");
-    const nonOperatingTypes=new Set(["opening-balance","opening-balance-correction"]);
-    const totalByAccount=new Map<string,{_id:string;income:number;expenses:number;purchaseTotal:number;derivedOpening:number}>();
-    for(const movement of effectiveFinancialMovements){const key=String(movement.paymentMethod),row=totalByAccount.get(key)??{_id:key,income:0,expenses:0,purchaseTotal:0,derivedOpening:0},amount=Number(movement.amount??0),signed=Number.isFinite(Number(movement.delta))?Number(movement.delta):(movement.direction==="out"?-amount:amount);if(movement.type==="opening-balance"||movement.type==="opening-balance-correction")row.derivedOpening+=signed;if(movement.direction==="in"&&!nonOperatingTypes.has(String(movement.type)))row.income+=amount;if(movement.direction==="out"&&!nonOperatingTypes.has(String(movement.type)))row.expenses+=amount;if(movement.type==="purchase")row.purchaseTotal+=amount;totalByAccount.set(key,row)}
-    const totals=[...totalByAccount.values()];
-    const totalMap = new Map(totals.map(row => [String(row._id), row]));
+    const accountsByReference = paymentAccountsByReference(paymentAccounts);
+    const totalByAccount = new Map<string, { income: number; expenses: number; purchaseTotal: number; derivedOpening: number }>();
+    for (const movement of effectiveFinancialMovements) {
+      const reference = String(movement.paymentMethod);
+      const accountId = String(accountsByReference.get(reference)?.id ?? reference);
+      const total = totalByAccount.get(accountId) ?? { income: 0, expenses: 0, purchaseTotal: 0, derivedOpening: 0 };
+      const amount = Number(movement.amount ?? 0);
+      const kind = financialMovementKind(movement.type);
+      if (kind === "opening-balance" || kind === "opening-balance-correction") {
+        const delta = Number(movement.delta);
+        total.derivedOpening += Number.isFinite(delta) ? delta : movement.direction === "out" ? -amount : amount;
+      } else if (countsTowardBankIncomeOrExpenses(kind)) {
+        if (movement.direction === "in") total.income += amount;
+        else if (movement.direction === "out") total.expenses += amount;
+      }
+      if (kind === "purchase") total.purchaseTotal += amount;
+      totalByAccount.set(accountId, total);
+    }
     const accountRows = paymentAccounts.map(account => {
-      const aggregate = totalMap.get(String(account.id)) ?? totalMap.get(String(account.code));
+      const aggregate = totalByAccount.get(String(account.id));
       const storedOpening=Number(account.openingBalance);
       return { ...account, id: String(account.id), balance: Number(account.balance ?? 0), openingBalance:Number.isFinite(storedOpening)?storedOpening:Number(aggregate?.derivedOpening??0), allowNegativeBalance: account.allowNegativeBalance === true, income: Number(aggregate?.income ?? 0), expenses: Number(aggregate?.expenses ?? 0), purchaseTotal: Number(aggregate?.purchaseTotal ?? 0) };
     });
@@ -67,12 +87,31 @@ export async function GET(request: Request) {const licenseDenied=await requireVa
     const traderAccountAccess=hasCapability(principal,"customers.view")&&hasCapability(principal,"suppliers.view");
     const currentPartyNames=new Map(cleanParties.map(party=>[String(party.id),String(party.name??"")] as const));
     const readAccess={can:(capability:string)=>hasCapability(principal,capability as Capability),customerPartyIds,supplierPartyIds,traderPartyIds};
-    const allowedDocuments=(clean(documents) as Array<Record<string,unknown>>).filter(document=>canReadOperationalDocument(document,readAccess)).map(document=>resolveCurrentPartyName(document,currentPartyNames));
+    const visibleDocuments=(clean(documents) as Array<Record<string,unknown>>).filter(document=>canReadOperationalDocument(document,readAccess)).map(document=>resolveCurrentPartyName(document,currentPartyNames));
+    const allowedDocuments = withLegacyFinancialDocumentNotes(visibleDocuments, effectiveFinancialMovements, accountTransfers);
     const exposedParties=(cleanParties as Array<Record<string,unknown>>).map(party=>(resolvePartyType(party)==="trader"?traderAccountAccess:hasCapability(principal,resolvePartyType(party)==="supplier"?"suppliers.view":"customers.view"))?party:{id:party.id,name:party.name,phone:party.phone,partyType:party.partyType,isArchived:party.isArchived,receivable:0,payable:0,net:0});
     const exposedProducts=inventoryCostAccess?cleanProducts:(cleanProducts as Array<Record<string,unknown>>).map(({id,name,sku,barcode,piecePrice,wholesalePrice,expiryDate,categoryId,stocks,isArchived})=>({id,name,sku,barcode,piecePrice,wholesalePrice,expiryDate,categoryId,stocks,isArchived,pieceCost:null,lastPurchaseCost:null}));
     const visiblePartyIds=new Set(cleanParties.filter(party=>(resolvePartyType(party)==="trader"&&traderAccountAccess)||(resolvePartyType(party)==="customer"&&hasCapability(principal,"customers.view"))||(resolvePartyType(party)==="supplier"&&hasCapability(principal,"suppliers.view"))).map(party=>String(party.id)));
     const partyFinancialSummaries=partyAdmin?calculatePartyFinancialSummaries(partyMetricDocuments as never[],effectivePartyMetricMovements as never[]).filter(summary=>visiblePartyIds.has(summary.partyId)):[];
-    const effectiveTransfers=(accountTransfers as Array<Record<string,unknown>>).filter(transfer=>transfer.status!=="voided");
-    return Response.json({ branding, currency, employeeOpeningHistory:hasCapability(principal,"employees.view")?clean(documents.filter(document=>document.kind==="employee-opening")):[], employees:hasCapability(principal,"employees.view")?clean(await db.collection("employees").find({isDeleted:{$ne:true}}).sort({name:1}).toArray()):[], principal:{principalType:principal.principalType,name:principal.name,permissions:principal.permissions}, parties:exposedParties, warehouses:clean(warehouses), products:exposedProducts, categories:cleanCategories, expenseCategories:clean(await db.collection("expenseCategories").find().sort({name:1}).toArray()), documents:allowedDocuments, movements:hasCapability(principal,"warehouses.inventory.view")?cleanMovements:[], financialMovements:bankAccess?clean(effectiveFinancialMovements):[], partyFinancialSummaries, paymentAccounts:selectorAccounts, accountTransfers:bankAccess?clean(effectiveTransfers.map(transfer=>({...transfer,documentReference:transfer.number,number:displayFinancialMovementDocumentNumber({documentNumber:transfer.number},documentHints.get(String(transfer.documentId??transfer.id??"")))}))):[], nextProductCode, nextDocumentSequences:{sale:nextSale,purchase:nextPurchase,expense:nextExpense} });
+    const transfersByReference = accountTransfersByDocumentReference(accountTransfers);
+    const visibleDocumentsById = new Map(allowedDocuments.map(document => [String(document.id), document]));
+    const bankMovements = bankAccess ? effectiveFinancialMovements.map(movement => {
+      const transfer = accountTransferForMovement(movement, transfersByReference);
+      if (!isAccountTransferMovement(movement)) {
+        const document = visibleDocumentsById.get(String(movement.documentId ?? ""));
+        return { ...movement, note: financialMovementStatement(movement, document) || null };
+      }
+      const document = documentHints.get(String(movement.documentId ?? transfer?.documentId ?? transfer?.id ?? ""));
+      return { ...movement, note: financialTransferStatement(movement, transfer, document) || null };
+    }) : [];
+    const visibleTransfers = bankAccess ? accountTransfers.filter(transfer => transfer.status !== "voided").map(transfer => {
+      const document = documentHints.get(String(transfer.documentId ?? transfer.id ?? ""));
+      return {
+        ...transfer, note: financialTransferStatement(transfer, undefined, document) || null,
+        documentReference: transfer.number,
+        number: displayFinancialMovementDocumentNumber({ documentNumber: transfer.number }, document),
+      };
+    }) : [];
+    return Response.json({ branding, currency, employeeOpeningHistory:hasCapability(principal,"employees.view")?clean(documents.filter(document=>document.kind==="employee-opening")):[], employees:hasCapability(principal,"employees.view")?clean(await db.collection("employees").find({isDeleted:{$ne:true}}).sort({name:1}).toArray()):[], principal:{principalType:principal.principalType,name:principal.name,permissions:principal.permissions}, parties:exposedParties, warehouses:clean(warehouses), products:exposedProducts, categories:cleanCategories, expenseCategories:clean(await db.collection("expenseCategories").find().sort({name:1}).toArray()), documents:allowedDocuments, movements:hasCapability(principal,"warehouses.inventory.view")?cleanMovements:[], financialMovements:clean(bankMovements), partyFinancialSummaries, paymentAccounts:selectorAccounts, accountTransfers:clean(visibleTransfers), nextProductCode, nextDocumentSequences:{sale:nextSale,purchase:nextPurchase,expense:nextExpense} });
   } catch (error) { log("error", "api.bootstrap.failed", { error }); return Response.json({ error: "تعذر تحميل البيانات" }, { status: 500 }); }
 }

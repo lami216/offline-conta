@@ -34,9 +34,11 @@ export async function runPartyCashScenarios({ cdp, database, partyId, screenshot
     await selectDirection(direction);
     await fill(".party-payment-panel select", cash.id);
     await fill(".party-payment-panel input.num", amount);
-    await fill(".party-payment-panel input:not(.num)", note);
+    await fill(".party-payment-panel input:not(.num):not([type=date])", note);
   };
   await fillPayment("receive", 40, "قبض فحص الواجهة");
+  const accountingDay = await evaluate('document.querySelector(".party-payment-panel input[type=date]").value');
+  assert.match(accountingDay, /^\d{4}-\d{2}-\d{2}$/);
   layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: ".party-payment-panel", name: "party-receive-ar" }));
   await evaluate('window.__smokeSetLocale("fr")');
   layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: ".party-payment-panel", name: "party-receive-fr" }));
@@ -45,6 +47,8 @@ export async function runPartyCashScenarios({ cdp, database, partyId, screenshot
   await expectBalances(-40, 40);
   const receive = await database.collection("documents").findOne({ kind: "payment", partyId, note: "قبض فحص الواجهة", status: "posted" });
   assert.equal(receive?.partyCashDirection, "receive");
+  assert.equal(receive.businessDate, accountingDay);
+  assert.equal(new Date(receive.recordedAt).getTime(), new Date(receive.occurredAt).getTime());
   await fillPayment("pay", 15, "دفع فحص الواجهة");
   layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: ".party-payment-panel", name: "party-pay-ar", widths: [760, 480] }));
   await submit();
@@ -65,6 +69,8 @@ export async function runPartyCashScenarios({ cdp, database, partyId, screenshot
     assert.equal(revised.partyCashDirection, entry.direction);
     assert.equal(revised.total, entry.amount);
     assert.equal(revised.revision, Number(entry.document.revision ?? 0) + 1);
+    assert.equal(revised.businessDate, entry.document.businessDate);
+    assert.equal(new Date(revised.recordedAt).getTime(), new Date(entry.document.recordedAt).getTime());
   }
   for (const entry of [{ document: pay, net: -50, cash: 50 }, { document: receive, net: 0, cash: 0 }]) {
     await historyAction(entry.document, "void");

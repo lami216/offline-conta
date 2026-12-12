@@ -170,6 +170,7 @@ export interface DocumentRecord {
   partyBalanceAfter?: number;
   occurredAt: string;
   businessDate?: string;
+  operationDateVersion?: 1;
   invoiceDateVersion?: 1;
   recordedAt?: string;
   createdAt?: string;
@@ -195,6 +196,9 @@ export interface Movement {
   balanceBefore: number;
   balanceAfter: number;
   occurredAt: string;
+  operationDateVersion?: 1;
+  businessDate?: string;
+  recordedAt?: string;
   documentRevision?: number;
 }
 export interface EmployeeAgreement {id:string;startDate:string;endDate?:string;stopDate?:string;canceledAt?:string;amount:number;intervalMonths:number;entitlement:"beginning"|"end"}
@@ -231,6 +235,9 @@ export interface AccountTransferRecord {
   amount: number;
   note: string | null;
   occurredAt: string;
+  businessDate?: string;
+  operationDateVersion?: 1;
+  recordedAt?: string | null;
   status?: "posted" | "voided";
   revision?: number;
   updatedAt?: string;
@@ -292,6 +299,9 @@ export interface FinancialMovement {
   partyNameOriginal?: string | null;
   type: string;
   occurredAt: string;
+  businessDate?: string;
+  operationDateVersion?: 1;
+  recordedAt?: string | null;
   transferId?: string | null;
   note?: string | null;
   status?: "posted" | "reversed";
@@ -306,6 +316,7 @@ export interface FinancialMovement {
   balanceAfter?: number;
   openingBalanceBefore?: number;
   openingBalanceAfter?: number;
+  openingCorrectionSequence?: number;
   reason?: string;
 }
 export const paymentMethods: Array<{

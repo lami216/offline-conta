@@ -9,7 +9,7 @@ test("report footer labels follow the selected language", async () => {
   assert.match(footer, /translate\?: \(label: string\) => string/);
   assert.match(footer, /t\("صافي المبيعات"\)/);
   assert.match(footer, /t\("المقبوضات التشغيلية"\)/);
-  assert.match(ui, /translate:tr/);
+  assert.match(ui, /translate:\s*tr/);
   assert.match(messages, /"صافي المبيعات": "Ventes nettes"/);
   assert.match(messages, /"تكلفة البضاعة المباعة": "Coût des marchandises vendues"/);
   assert.match(messages, /"المقبوضات التشغيلية": "Encaissements d’exploitation"/);

@@ -2,9 +2,12 @@ import type { ReportRow } from "../app/report-types.ts";
 import { resolvePartyType } from "../app/domain.ts";
 import { displayDocumentNumber } from "./document-sequences.ts";
 import { movementStatement, statementNote } from "./movement-statement.ts";
-import { accountingDateSortKey, invoiceEffectiveDay, invoiceReportingFields } from "./invoice-dates.ts";
+import { invoiceEffectiveDay, invoiceReportingFields, partyLedgerDateSortKey } from "./invoice-dates.ts";
+import { datedOperationFields, operationDateSortKey } from "./operation-dates.ts";
 
 type Stored = Record<string, unknown>;
+const isSaleKind = (kind: unknown) => kind === "sale";
+const isPurchaseKind = (kind: unknown) => kind === "purchase";
 type Period = { from?: string; to?: string };
 type Ledger = { rows: ReportRow[]; summary: Record<string, string | number | boolean> };
 const amount = (value: unknown) => Number(value ?? 0);
@@ -38,9 +41,9 @@ function partyEffect(document: Stored, parentKinds: ReadonlyMap<string, string>,
   if (saved !== null) return saved;
   // Imported cross-party offsets can have explicit per-party contributions above.
   if (document.kind === "offset") return 0;
-  if (document.kind === "sale") return amount(document.dueTotal);
-  if (document.kind === "purchase") return -amount(document.dueTotal);
-  if (document.kind === "return") return (parentKinds.get(String(document.parentDocumentId)) === "purchase" ? 1 : -1) *
+  if (isSaleKind(document.kind)) return amount(document.dueTotal);
+  if (isPurchaseKind(document.kind)) return -amount(document.dueTotal);
+  if (document.kind === "return") return (isPurchaseKind(parentKinds.get(String(document.parentDocumentId))) ? 1 : -1) *
     Math.max(0, amount(document.total) - amount(document.paidTotal));
   if (document.kind === "party-opening") {
     const contribution = finite(document.partyOpeningContribution);
@@ -58,12 +61,25 @@ function partyEffect(document: Stored, parentKinds: ReadonlyMap<string, string>,
   return String(document.title ?? "").includes("دفع لنا") ? -amount(document.total) : amount(document.total);
 }
 
+function partyAccountingFields(document: Stored) {
+  // Old opening balances saved a placeholder in occurredAt and the actual instant in createdAt.
+  const fallback = document.kind === "party-opening" ? document.createdAt : document.occurredAt;
+  const dates = datedOperationFields({ ...document, recordedAt: document.recordedAt === undefined ? fallback : document.recordedAt });
+  return dates.businessDate ? { ...dates, recordedAt: dates.recordedAt ?? null } : dates;
+}
+
+export function partyAccountLedgerDateSortKey(row: Stored) {
+  return row.operationDateVersion === 1
+    ? operationDateSortKey({ ...row, ...partyAccountingFields(row) })
+    : partyLedgerDateSortKey(row);
+}
+
 /** Replay current posted documents once; saved before/after snapshots may predate later edits. */
 export function buildPartyLedger(party: Stored, documents: Stored[], parentKinds: ReadonlyMap<string, string>,
   movementsByDocument: ReadonlyMap<string, Stored[]> = new Map(), period: Period = {}): Ledger {
   const partyId = String(party.id), partyType = resolvePartyType(party), role = partyType === "trader" ? "التاجر" : partyType === "customer" ? "العميل" : "المورد";
   const ordered = documents.filter(document => String(document.partyId) === partyId && document.status === "posted")
-    .sort((left, right) => accountingDateSortKey({ occurredAt: left.occurredAt, businessDate: invoiceEffectiveDay(left) }).localeCompare(accountingDateSortKey({ occurredAt: right.occurredAt, businessDate: invoiceEffectiveDay(right) })) ||
+    .sort((left, right) => partyAccountLedgerDateSortKey(left).localeCompare(partyAccountLedgerDateSortKey(right)) ||
       Number(left.sequence ?? 0) - Number(right.sequence ?? 0) || String(left.id).localeCompare(String(right.id)));
   let running = 0, opening = 0, closing = 0, debit = 0, credit = 0, trade = 0, received = 0, paid = 0, sales = 0, purchases = 0;
   const rows: ReportRow[] = [];
@@ -71,25 +87,25 @@ export function buildPartyLedger(party: Stored, documents: Stored[], parentKinds
     const movement = activeCashMovement(document, movementsByDocument.get(String(document.id)) ?? []);
     const delta = partyEffect(document, parentKinds, movement), before = running;
     running += delta;
-    const day = invoiceEffectiveDay(document);
+    const accountingFields = partyAccountingFields(document), day = accountingFields.businessDate ?? invoiceEffectiveDay(document);
     if (period.from && day < period.from) opening += delta;
     if (!period.to || day <= period.to) closing += delta;
     if ((period.from && day < period.from) || (period.to && day > period.to)) continue;
-    const isReturn = document.kind === "return", parentKind = parentKinds.get(String(document.parentDocumentId)), purchaseReturn = isReturn && parentKind === "purchase";
-    if (partyType === "customer") trade += document.kind === "sale" ? amount(document.total) : isReturn && !purchaseReturn ? -amount(document.total) : 0;
-    else if (partyType === "supplier") trade += document.kind === "purchase" ? amount(document.total) : purchaseReturn ? -amount(document.total) : 0;
+    const isReturn = document.kind === "return", parentKind = parentKinds.get(String(document.parentDocumentId)), purchaseReturn = isReturn && isPurchaseKind(parentKind);
+    if (partyType === "customer") trade += isSaleKind(document.kind) ? amount(document.total) : isReturn && !purchaseReturn ? -amount(document.total) : 0;
+    else if (partyType === "supplier") trade += isPurchaseKind(document.kind) ? amount(document.total) : purchaseReturn ? -amount(document.total) : 0;
     else if (partyType === "trader") {
       // One account, two trade measures. Neither is a cash receipt or a balance.
       // Keep unknown historical return parents out of both commercial totals.
-      sales += document.kind === "sale" ? amount(document.total) : isReturn && parentKind === "sale" ? -amount(document.total) : 0;
-      purchases += document.kind === "purchase" ? amount(document.total) : purchaseReturn ? -amount(document.total) : 0;
+      sales += isSaleKind(document.kind) ? amount(document.total) : isReturn && isSaleKind(parentKind) ? -amount(document.total) : 0;
+      purchases += isPurchaseKind(document.kind) ? amount(document.total) : purchaseReturn ? -amount(document.total) : 0;
     }
     if (document.kind === "payment") {
       const direction = paymentDirection(document, movement), cash = Math.max(0, amount(movement?.amount ?? document.cashAmount ?? document.total));
       if (direction === "receive") received += cash;
       if (direction === "pay") paid += cash;
     }
-    const code = document.kind === "party-opening" ? "party-opening" : document.kind === "sale" ? "sale" : document.kind === "purchase" ? "purchase" :
+    const code = document.kind === "party-opening" ? "party-opening" : isSaleKind(document.kind) ? "sale" : isPurchaseKind(document.kind) ? "purchase" :
       isReturn ? "return" : document.kind === "offset" ? "offset" : document.kind === "settlement" ? "settlement" :
       document.partyCashDirection === "receive" ? "party-receipt" : document.partyCashDirection === "pay" ? "party-payment" : "payment";
     const label = code === "party-opening" ? "رصيد بداية الديون" : code === "sale" ? "فاتورة بيع" : code === "purchase" ? "فاتورة شراء" :
@@ -97,7 +113,7 @@ export function buildPartyLedger(party: Stored, documents: Stored[], parentKinds
       code === "party-receipt" ? `استلام من ${role}` : code === "party-payment" ? partyType === "trader" ? "دفع للتاجر" : partyType === "customer" ? "دفع للعميل" : "دفع للمورد" : "دفعة";
     debit += Math.max(delta, 0); credit += Math.max(-delta, 0);
     rows.push({ id: String(document.id), documentId: String(document.id), partyId, party: String(party.name ?? ""), partyType,
-      occurredAt: String(document.occurredAt), ...invoiceReportingFields(document), movementType: label, movementCode: code, documentNumber: displayDocumentNumber(document),
+      occurredAt: String(document.occurredAt), ...invoiceReportingFields(document), ...accountingFields, movementType: label, movementCode: code, documentNumber: displayDocumentNumber(document),
       note: statementNote(document), description: movementStatement(document, String(document.title ?? document.partyName ?? "")),
       descriptionCode: document.kind === "payment" && document.partyCashDirection ? code : "",
       debit: Math.max(delta, 0), credit: Math.max(-delta, 0), balanceBefore: before, balanceChange: delta, balanceAfter: running,

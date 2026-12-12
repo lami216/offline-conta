@@ -36,7 +36,7 @@ export async function runMovementStatementScenarios({ cdp, command, database, sc
   const bank = async () => (await database.collection('paymentAccounts').findOne({ id: accountId })).balance;
   const stockBefore = await Promise.all(['products', 'stockMovements'].map(rows)), otherAccounts = (await rows('paymentAccounts')).filter(row => row.id !== accountId), partiesBefore = await rows('parties');
   const commerceBefore = await database.collection('documents').find({ kind: { $in: ['sale', 'purchase'] } }).sort({ id: 1 }).toArray();
-  const bankForm = '.bank-adjustment-form', noteField = bankForm + ' .adjustment-detail-row label:nth-child(2) :is(input,textarea)';
+  const bankForm = '.bank-adjustment-form', noteField = bankForm + ' .adjustment-detail-row :is(input:not(.num):not([type=date]),textarea)';
   const readyBank = () => until(() => evaluate('!window.__payrollBusy&&Boolean(document.querySelector(".bank-adjustment-form"))&&!document.querySelector(".bank-adjustment-form .party-row-actions button.soft")'), 'bank editor reset');
   const bankAction = async (source, action) => { await view('bank-adjustment', bankForm); await evaluate(`(()=>{const row=[...document.querySelectorAll('.adjustment-list tbody tr')].find(row=>row.children[0]?.textContent.trim()===${JSON.stringify(displayDocumentNumber(source))});const b=row?.querySelector(${JSON.stringify(action === 'edit' ? '.lifecycle-row-actions button.soft' : '.lifecycle-row-actions .compact-delete')});if(!b||b.disabled)throw Error('Missing bank history action');b.click()})()`); };
   const confirmVoid = async () => { await until(() => evaluate('Boolean(document.querySelector(".app-confirm-dialog"))'), 'statement cancellation confirmation'); await click('.app-confirm-actions button:first-child'); await until(() => evaluate('!document.querySelector(".app-confirm-dialog")'), 'confirmation closed'); };
@@ -92,6 +92,72 @@ export async function runMovementStatementScenarios({ cdp, command, database, sc
     await movementCell(legacy, longNote); layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: '.bank-tab-movements', name: 'movement-statement-bank-ar', widths: [1280, 480] })); await evaluate('window.__smokeSetLocale("fr")'); layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: '.bank-tab-movements', name: 'movement-statement-bank-fr', widths: [480] })); await evaluate('window.__smokeSetLocale("ar")');
     await assertTextFits('.bank-tab-movements .movement-statement-cell', longNote); await preview(legacy, longNote, true); assert.deepEqual(await doc(legacyId), legacy); assert.deepEqual(await database.collection('financialMovements').findOne({ id: legacyMovement.id }), legacyMovement); assert.equal(await bank(), 7);
     await report(null, null); await reportStatement(displayDocumentNumber(legacy), longNote);
+    const sourceFilter = '.financial-source-filter';
+    const sourceTrigger = sourceFilter + ' .combobox-trigger';
+    const toggleAll = sourceFilter + ' .financial-source-reset';
+    const selectAccount = '.financial-report-toolbar .payment-account-select';
+    const selectDirection = '.financial-direction-select';
+    const notesToggle = '.financial-notes-toggle';
+    const sourceChoices = () => evaluate(`[...document.querySelectorAll("${sourceFilter} input[type=checkbox]")].map(e=>[e.value,e.checked])`);
+    const reportReady = () => evaluate('!document.querySelector(".report-loading") && document.querySelector(".report-print-button")?.disabled===false');
+    const financialRequest = async (action, expected, omitted = []) => {
+      const start = cdp.network.length;
+      await action();
+      await until(() => cdp.network.slice(start).some(entry => {
+        if (entry.status !== 200 || !entry.url?.includes('/api/reports?')) return false;
+        const params = new URL(entry.url).searchParams;
+        return params.get('type') === 'financial' &&
+          Object.entries(expected).every(([key, value]) => params.get(key) === value) &&
+          omitted.every(key => !params.has(key));
+      }), 'completed financial filter request');
+      await until(reportReady, 'financial filter rendering');
+    };
+    await click(sourceTrigger);
+    const allSources = await sourceChoices();
+    assert(allSources.length > 1 && allSources.every(([,checked]) => checked));
+    await financialRequest(() => click(toggleAll), { movementSource: 'none' });
+    assert.deepEqual(await sourceChoices(), allSources.map(([source]) => [source,false]));
+    assert(await evaluate('document.querySelector(".report-body tbody")?.textContent.trim()==="لا توجد حركات"'));
+    await financialRequest(() => click(sourceFilter + ' input[value="manual-deposit"]'), { movementSource: 'manual-deposit' });
+    await reportStatement(displayDocumentNumber(legacy), longNote);
+    await financialRequest(() => click(toggleAll), {}, ['movementSource']);
+    assert.deepEqual(await sourceChoices(), allSources);
+    await click(sourceTrigger);
+
+    // Seed two synthetic historical documents to exercise the real API and UI
+    // without changing stock or balances in this disposable test profile.
+    const notesDocuments = database.collection('documents');
+    const notesFixtures = ['sale','purchase'].map((kind,index) => ({
+      id: 'finance-notes-smoke-' + kind + '-' + accountId, kind, status: 'posted',
+      number: 'FINANCE-NOTES-SMOKE-' + (index + 1), occurredAt: today + 'T12:00:00.000Z',
+      total: 21 + index, paidTotal: 0, dueTotal: 21 + index,
+      partyName: index === 0 ? partyName : 'مورد اختبار الملاحظات',
+      note: 'بيان فاتورة اختبار الملاحظات ' + (index + 1), lines: [],
+    }));
+    try {
+      await notesDocuments.insertMany(notesFixtures);
+      await financialRequest(() => fill(selectAccount, accountId), { paymentAccountId: accountId });
+      await financialRequest(() => click(notesToggle), { movementMode: 'notes' }, ['paymentAccountId','movementSource']);
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll("${sourceTrigger},${selectAccount},${selectDirection}")].map(e=>[e.disabled,e.getClientRects().length>0])`),
+        [[true,true],[true,true],[false,true]]);
+      const shownNotes = () => evaluate(`[...document.querySelectorAll(".report-body [data-column=description]")].map(e=>e.textContent.trim())`);
+      for (const [index, direction] of ['in','out'].entries()) {
+        await financialRequest(() => fill(selectDirection, direction), { movementMode: 'notes', direction }, ['paymentAccountId','movementSource']);
+        const notes = await shownNotes();
+        assert(notes.includes(notesFixtures[index].note));
+        assert(!notes.includes(notesFixtures[1-index].note));
+      }
+      await financialRequest(() => fill(selectDirection, ''), { movementMode: 'notes' }, ['direction']);
+      const notes = await shownNotes();
+      assert(notesFixtures.every(row => notes.includes(row.note)));
+      assert(await evaluate('document.querySelector(".reports-workspace").textContent.includes("مستحق لنا حاليًا")'));
+      await financialRequest(() => click(notesToggle), { paymentAccountId: accountId }, ['movementMode']);
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll("${sourceTrigger},${selectAccount},${selectDirection}")].map(e=>e.disabled)`),
+        [false,false,false]);
+    } finally {
+      await notesDocuments.deleteMany({ id: { $in: notesFixtures.map(row => row.id) } });
+    }
+    checkpoints.push('Financial sources can be cleared, filtered to one and selected again. Credit-note mode keeps both disabled selectors visible, applies the live direction filter, displays debt totals and restores the selected account on exit.');
     const requestCount = cdp.network.length; await textClick('.report-sort-header', 'البيان'); await until(() => cdp.network.slice(requestCount).some(entry => typeof entry.url === 'string' && entry.url.includes('/api/reports?') && new URL(entry.url).searchParams.get('sortKey') === 'description' && new URL(entry.url).searchParams.get('sortDirection') === 'asc'), 'real statement sort request'); await reportStatement(displayDocumentNumber(legacy), longNote);
     await exportExcel('.report-print-button', longNote); await voidBank(legacy); assert.equal(await bank(), 0);
     checkpoints.push('A preexisting saved multiline note becomes visible in bank history, native/print preview and financial report/Excel without rewriting its source or cash; AR1280/480 and FR480 controls remain reachable');

@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { displayDocumentNumber, formatDateTime, kindLabels, money, number, type BootstrapData, type DocumentKind, type DocumentRecord } from "./domain";
+import { displayDocumentNumber, kindLabels, money, number, type BootstrapData, type DocumentKind, type DocumentRecord } from "./domain";
+import { formatInvoiceDateTime, formatOperationDateTime, invoiceHistoryDisplayDay } from "./invoice-date-display";
 import { useAppConfirm } from "./app-confirm";
 import { tr } from "./i18n/messages";
 import { isOpeningStockCorrectionDocument, isOpeningStockDocument, optionalFiniteNumber } from "./stock-movement";
@@ -62,8 +63,10 @@ function OpeningCorrectionEditor({ document, data, run, close, onBlocked }: { do
   const [openingStock, setOpeningStock] = useState(String(initialOpening));
   const [openingCost, setOpeningCost] = useState(initialCost == null ? "" : String(initialCost));
   const [warehouseId, setWarehouseId] = useState(currentWarehouseId);
+  const previousDay = invoiceHistoryDisplayDay(document);
+  const [businessDate, setBusinessDate] = useState(previousDay);
   const quantityValue = Number(openingStock), costValue = openingCost === "" ? null : Number(openingCost);
-  const invalid = !Number.isInteger(quantityValue) || quantityValue < 0 || (quantityValue > 0 && (!warehouseId || costValue == null || !Number.isFinite(costValue) || costValue <= 0));
+  const invalid = !businessDate || !Number.isInteger(quantityValue) || quantityValue < 0 || (quantityValue > 0 && (!warehouseId || costValue == null || !Number.isFinite(costValue) || costValue <= 0));
   const warehouseOptions = data.warehouses.filter(warehouse => !warehouse.isArchived || warehouse.id === currentWarehouseId);
 
   return createPortal(<div className="modal-overlay section-adjustments opening-correction-editor-overlay" role="dialog" aria-modal="true" aria-label={tr("تعديل تصحيح رصيد البداية")}>
@@ -78,6 +81,7 @@ function OpeningCorrectionEditor({ document, data, run, close, onBlocked }: { do
           openingCost: quantityValue > 0 ? costValue : null,
           openingWarehouseId: warehouseId || null,
           relocateOpeningStock: Boolean(warehouseId && currentWarehouseId && warehouseId !== currentWarehouseId),
+          ...(businessDate !== previousDay ? { businessDate } : {}),
         }, tr("تم تعديل تصحيح رصيد البداية"));
         close();
       } catch (reason) {
@@ -91,6 +95,7 @@ function OpeningCorrectionEditor({ document, data, run, close, onBlocked }: { do
       <label>{tr("رصيد البداية الصحيح")}<input type="number" min="0" step="1" dir="ltr" required value={openingStock} onChange={event => setOpeningStock(event.target.value)} /></label>
       <label>{tr("opening.cost")}<input type="number" min="0" step="any" dir="ltr" disabled={quantityValue === 0} required={quantityValue > 0} value={openingCost} onChange={event => setOpeningCost(event.target.value)} /></label>
       <label>{tr("مخزن رصيد البداية")}<select required={quantityValue > 0} disabled={quantityValue === 0} value={warehouseId} onChange={event => setWarehouseId(event.target.value)}><option value="">{tr("اختر المخزن")}</option>{warehouseOptions.map(warehouse => <option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>)}</select></label>
+      <label className="stock-accounting-date">{tr("invoice.accountingDate")}<input type="date" dir="ltr" required value={businessDate} onChange={event => setBusinessDate(event.target.value)}/></label>
       <div className="dialog-actions"><button type="button" className="soft" onClick={close}>{tr("إلغاء")}</button><button className="primary" disabled={invalid}>{tr("حفظ التعديل")}</button></div>
     </form>
   </div>, window.document.body);
@@ -118,7 +123,7 @@ function OpeningCorrectionBlockers({ payload, data, openSource, openProductMovem
         <thead><tr><th>{tr("التاريخ")}</th><th>{tr("العملية")}</th><th>{tr("المستند")}</th><th>{tr("المخزن")}</th><th>{tr("الأثر على المخزون")}</th><th>{tr("الحالة")}</th><th>{tr("إجراءات")}</th></tr></thead>
         <tbody>{payload.blockers.map(blocker => {
           const warehouseEffect = blocker.warehouses.map(effect => `${effect.warehouseName}: ${effect.quantityDelta > 0 ? "+" : ""}${number(effect.quantityDelta)}`).join("، ");
-          return <tr key={blocker.documentId}><td>{blocker.occurredAt ? formatDateTime(blocker.occurredAt) : "—"}</td><td>{operationLabel(blocker)}</td><td dir="ltr">{blocker.documentNumber || "—"}</td><td>{blocker.warehouses.map(effect => effect.warehouseName).join("، ") || "—"}</td><td className="num-cell">{warehouseEffect || "—"}</td><td>{blocker.status === "voided" ? tr("ملغى") : blocker.status === "posted" ? tr("معتمد") : blocker.status || "—"}</td><td className="action-cell"><button type="button" className="soft" onClick={() => { close(); openSource(blocker.documentId); }}>{tr("الانتقال إلى المصدر")}</button></td></tr>;
+          return <tr key={blocker.documentId}><td>{blocker.occurredAt ? formatOperationDateTime(blocker) : "—"}</td><td>{operationLabel(blocker)}</td><td dir="ltr">{blocker.documentNumber || "—"}</td><td>{blocker.warehouses.map(effect => effect.warehouseName).join("، ") || "—"}</td><td className="num-cell">{warehouseEffect || "—"}</td><td>{blocker.status === "voided" ? tr("ملغى") : blocker.status === "posted" ? tr("معتمد") : blocker.status || "—"}</td><td className="action-cell"><button type="button" className="soft" onClick={() => { close(); openSource(blocker.documentId); }}>{tr("الانتقال إلى المصدر")}</button></td></tr>;
         })}{!payload.blockers.length && <tr><td colSpan={7}>{tr("لا توجد تفاصيل حركات متاحة. راجع حركة المنتج ثم حاول مرة أخرى.")}</td></tr>}</tbody>
       </table></div>
       <div className="dialog-actions"><button type="button" className="primary" onClick={close}>{tr("إغلاق")}</button></div>
@@ -198,7 +203,7 @@ export default function OpeningStockHistory({ data, docs, openDoc, openSource, o
         const warehouse = to && to !== from ? `${from} → ${to}` : from;
         const manageable = Boolean(correction && document.status === "posted" && productId && latestCorrectionByProduct.get(productId) === document.id);
         const initialSource = Boolean(!correction && document.status === "posted" && productId);
-        return <tr key={document.id} id={`opening-stock-source-${document.id}`} tabIndex={-1} className={sourceDocumentId===document.id?"selected":undefined} onClick={() => openDoc(document.id)}><td className="num-cell">{number(index + 1)}</td><td>{formatDateTime(document.occurredAt)}</td><td dir="ltr">{displayDocumentNumber(document)}</td><td className="name-cell" title={productNames}>{productNames}</td><td>{correction ? tr("تصحيح رصيد البداية") : tr("رصيد بداية")}</td><td className="num-cell">{delta > 0 ? "+" : ""}{number(delta)}</td><td className="num-cell">{stockBasis}</td><td className="num-cell">{cost}</td><td>{warehouse}</td><td>{document.status === "voided" ? tr("ملغى") : tr("معتمد")}</td><td className="action-cell">{manageable && (canEdit || canDelete) ? <div className="party-row-actions lifecycle-row-actions">{canEdit && <button type="button" className="soft" onClick={event => { event.stopPropagation(); setEditing(document); }}>{tr("تعديل")}</button>}{canDelete && <button type="button" className="danger compact-delete" onClick={event => { event.stopPropagation(); void remove(document); }}>{tr("حذف")}</button>}</div> : initialSource && productId ? <div className="party-row-actions lifecycle-row-actions"><button type="button" className="soft" onClick={event => { event.stopPropagation(); openOpeningSource(productId); }}>{tr("الانتقال إلى المصدر")}</button>{canDelete&&<button type="button" className="danger compact-delete" onClick={event=>{event.stopPropagation();void removeInitial(document)}}>{tr("حذف")}</button>}</div> : "—"}</td></tr>;
+        return <tr key={document.id} id={`opening-stock-source-${document.id}`} tabIndex={-1} className={sourceDocumentId===document.id?"selected":undefined} onClick={() => openDoc(document.id)}><td className="num-cell">{number(index + 1)}</td><td>{formatInvoiceDateTime(document)}</td><td dir="ltr">{displayDocumentNumber(document)}</td><td className="name-cell" title={productNames}>{productNames}</td><td>{correction ? tr("تصحيح رصيد البداية") : tr("رصيد بداية")}</td><td className="num-cell">{delta > 0 ? "+" : ""}{number(delta)}</td><td className="num-cell">{stockBasis}</td><td className="num-cell">{cost}</td><td>{warehouse}</td><td>{document.status === "voided" ? tr("ملغى") : tr("معتمد")}</td><td className="action-cell">{manageable && (canEdit || canDelete) ? <div className="party-row-actions lifecycle-row-actions">{canEdit && <button type="button" className="soft" onClick={event => { event.stopPropagation(); setEditing(document); }}>{tr("تعديل")}</button>}{canDelete && <button type="button" className="danger compact-delete" onClick={event => { event.stopPropagation(); void remove(document); }}>{tr("حذف")}</button>}</div> : initialSource && productId ? <div className="party-row-actions lifecycle-row-actions"><button type="button" className="soft" onClick={event => { event.stopPropagation(); openOpeningSource(productId); }}>{tr("الانتقال إلى المصدر")}</button>{canDelete&&<button type="button" className="danger compact-delete" onClick={event=>{event.stopPropagation();void removeInitial(document)}}>{tr("حذف")}</button>}</div> : "—"}</td></tr>;
       })}{!rows.length && <tr><td colSpan={11}>{tr("لا توجد فواتير ضمن الفترة المحددة")}</td></tr>}</tbody>
     </table></div>
     {editing && <OpeningCorrectionEditor key={editing.id} document={editing} data={data} run={run} close={() => setEditing(null)} onBlocked={setBlocked} />}

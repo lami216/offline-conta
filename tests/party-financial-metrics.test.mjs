@@ -59,6 +59,7 @@ test("bootstrap exposes aggregate summaries with party view while retaining raw 
   const source=readFileSync(new URL("../app/api/bootstrap/route.ts",import.meta.url),"utf8");
   assert.match(source,/partyFinancialSummaries=partyAdmin\?/);
   assert.match(source,/customers\.view/); assert.match(source,/suppliers\.view/);
-  assert.match(source,/financialMovements:bankAccess\?clean\(effectiveFinancialMovements\):\[\]/);
+  assert.match(source,/const bankMovements\s*=\s*bankAccess\s*\?\s*effectiveFinancialMovements\.map\([\s\S]*?\}\)\s*:\s*\[\];/);
+  assert.match(source,/financialMovements:clean\(bankMovements\)/);
   assert.doesNotMatch(source,/financialMovements:partyAdmin/);
 });

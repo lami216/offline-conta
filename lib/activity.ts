@@ -26,6 +26,7 @@ const fields: Record<string, string[]> = {
   session: ["id","username","name"],
 };
 fields.document.push("recordedDay", "paymentAccountName", "fromAccountName", "toAccountName", "accountAdjustmentDirection", "expenseCategoryName", "partyOpeningDirection", "stockDelta");
+fields.product.push("packSize", "boxPrice", "boxCost");
 const lineFields = ["id","productId","description","quantity","unitPrice","lineTotal","lineTotalMode","costAtSale","grossProfit","warehouseId"];
 const pick = (row: Row, keys: string[]) => {
   const selected: Record<string,unknown>={};
@@ -40,6 +41,7 @@ export function activityValues(kind: ActivityEntityType, row: Row | null | undef
   if (!row) return null;
   const value = pick(row, fields[kind] ?? []);
   if (kind === "document" && Array.isArray(row.lines)) value.lines = row.lines.map((line: Row) => pick(line, lineFields));
+  if (kind === "document" && Array.isArray(row.tenders)) value.tenders = row.tenders.filter((part: unknown)=>part && typeof part==="object").map((part: Row)=>pick(part,["method","amount"]));
   if (kind === "employee" && Array.isArray(row.agreements)) value.agreements = row.agreements.map((agreement: Row) => pick(agreement, ["id","startDate","amount","intervalMonths","entitlement","canceledAt","endDate"]));
   if (kind === "warehouse" || kind === "settings") value.id = String(row.id ?? row._id ?? "");
   if(kind==="settings"&&row.storeLogoDataUrl!==undefined)value.logoPresent=Boolean(row.storeLogoDataUrl);

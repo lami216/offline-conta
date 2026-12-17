@@ -156,7 +156,7 @@ function transact(db,b){
       requireValue(!db.products.some(x=>x.id!==id&&b.barcode&&x.barcode===b.barcode),"الباركود مستخدم لمنتج آخر");
       for(const key of ["name","categoryId","barcode","expiryDate","note"])p[key]=b[key];
       for(const key of ["pieceCost","piecePrice","wholesalePrice","boxCost","boxPrice","packSize"])p[key]=b[key]===""?null:+b[key];
-      if(!prev)Object.assign(p,{openingStock:b.openingStock,openingPieces:b.openingPieces,openingCartons:b.openingCartons,openingWarehouseId:b.openingWarehouseId,openingDate:b.openingDate,openingCost:b.openingStock?p.pieceCost:null});
+      if(!prev)Object.assign(p,{openingStock:b.openingStock,openingPieces:b.openingPieces,openingCartons:b.openingCartons,openingWarehouseId:b.openingWarehouseId,openingDate:b.businessDate??b.openingDate,openingCost:b.openingStock?p.pieceCost:null});
     }
     if(prev)db.products[db.products.indexOf(prev)]=p;else db.products.unshift(p);
     rebuild(db);log(db,b.type,"product",id,prev,p);return id;

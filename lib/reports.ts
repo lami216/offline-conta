@@ -210,7 +210,7 @@ async function saleFacts(db: Db, documents: Document[], f: ReportFilters, catego
       const returnConflict=document.kind==="return"&&snapshot!==null&&rawRevenue!==null&&Number.isFinite(savedProfit)&&Math.abs(savedProfit-(rawRevenue-savedTotalCost))>1e-6&&Math.abs(savedProfit-(n(line.lineTotal)-savedTotalCost))>1e-6;
       const revenue=sign*n(line.lineTotal),quantity=sign*n(line.quantity),costKnown=cost.unit!==null&&!returnConflict,cogs=sign*n(line.quantity)*(cost.unit??0),profit=revenue-cogs;
       const identity=identities.get(String(line.productId)),productText=String(identity?.name??line.description??"").trim(),productMissing=!productText,sku=String(identity?.sku??line.sku??"").trim()||"—";
-      facts.push({id:String(document.id)+"-"+String(line.id),documentId:String(document.id),parentDocumentId:String(document.parentDocumentId??""),number:displayDocumentNumber(document),occurredAt:String(document.occurredAt),...invoiceReportingFields(document),party:String(document.partyName??"بيع مباشر"),partyId:String(document.partyId??""),paymentMethod:String(document.paymentMethod??""),productId:String(line.productId),product:productText||"منتج غير متاح",productMissing,sku,quantity,unitPrice:n(line.unitPrice),revenue,cost:cogs,profit,margin:revenue?profit/revenue*100:0,costKnown,costSource:cost.source,unknownRevenue:costKnown?0:Math.abs(revenue)});
+      facts.push({id:String(document.id)+"-"+String(line.id),documentId:String(document.id),parentDocumentId:String(document.parentDocumentId??""),number:displayDocumentNumber(document),occurredAt:String(document.occurredAt),...invoiceReportingFields(document),party:String(document.partyName??"بيع مباشر"),partyId:String(document.partyId??""),paymentMethod:String(document.paymentMethod??""),...tenderFields(document),productId:String(line.productId),product:productText||"منتج غير متاح",productMissing,sku,quantity,unitPrice:n(line.unitPrice),revenue,cost:cogs,profit,margin:revenue?profit/revenue*100:0,costKnown,costSource:cost.source,unknownRevenue:costKnown?0:Math.abs(revenue)});
     }
   }
   return facts;
@@ -233,9 +233,18 @@ async function expiredInventoryLoss(db: Db) {
   }, 0);
 }
 
+function tenderFields(doc:Document):Record<string,string>{
+  return Array.isArray(doc.tenders)&&doc.tenders.length>1?{splitSettlement:JSON.stringify(doc.tenders.map(t=>[t.method,t.amount]))}:{};
+}
+
 async function directDocuments(db: Db, f: ReportFilters, kind: string, categoryScope: ProductScope = null) {
   const query: Document = { kind, status: "posted", ...(["sale", "purchase"].includes(kind) ? {} : matchDate(f)) };
-  if (f.paymentAccountId) query.paymentMethod = f.paymentAccountId;
+  if (f.paymentAccountId) {
+    if (kind==="sale"||kind==="purchase") {
+      const ids=await financialAccountReferences(db,f.paymentAccountId);
+      query.$or=[{paymentMethod:{$in:ids}},{"tenders.method":{$in:ids}}];
+    } else query.paymentMethod=f.paymentAccountId;
+  }
   const constraint = productConstraint(f, categoryScope);
   if (constraint) query["lines.productId"] = constraint;
   if(kind==="expense"&&f.expenseCategoryId){if(f.expenseCategoryId==="__uncategorized")query.$or=[{expenseCategoryId:{$exists:false}},{expenseCategoryId:null},{expenseCategoryId:""}];else query.expenseCategoryId=f.expenseCategoryId;}
@@ -329,7 +338,7 @@ export async function buildReport(db: Db, f: ReportFilters): Promise<ReportRespo
       }, rows: pageReportRows(ordered, f), meta: pagination(allRows.length, f) };
     }
     const factsByDocument=new Map<string,ReportRow[]>();for(const fact of summaryFacts){const key=String(fact.documentId),rows=factsByDocument.get(key)??[];rows.push(fact);factsByDocument.set(key,rows)}
-    const allRows:ReportRow[]=hasProductFilter?sales.ordered.flatMap(document=>factsByDocument.get(String(document.id))??[]):sales.ordered.map(document=>{const p=profitSummary(factsByDocument.get(String(document.id))??[]);return{id:String(document.id),documentId:String(document.id),number:displayDocumentNumber(document),occurredAt:String(document.occurredAt),...invoiceReportingFields(document),party:String(document.partyName??"بيع مباشر"),partyId:String(document.partyId??""),paymentMethod:String(document.paymentMethod??""),total:p.revenue,cost:p.cost,profit:p.profit,margin:p.margin,costKnown:p.costKnown,unknownRevenue:p.unknownRevenue,paid:n(document.paidTotal),due:n(document.dueTotal)}});
+    const allRows:ReportRow[]=hasProductFilter?sales.ordered.flatMap(document=>factsByDocument.get(String(document.id))??[]):sales.ordered.map(document=>{const p=profitSummary(factsByDocument.get(String(document.id))??[]);return{id:String(document.id),documentId:String(document.id),number:displayDocumentNumber(document),occurredAt:String(document.occurredAt),...invoiceReportingFields(document),party:String(document.partyName??"بيع مباشر"),partyId:String(document.partyId??""),paymentMethod:String(document.paymentMethod??""),...tenderFields(document),total:p.revenue,cost:p.cost,profit:p.profit,margin:p.margin,costKnown:p.costKnown,unknownRevenue:p.unknownRevenue,paid:n(document.paidTotal),due:n(document.dueTotal)}});
     return{report:f.type,from:f.from!,to:f.to!,summary,rows:pageReportRows(sortReportRows(allRows,f),f),meta:pagination(allRows.length,f)};
   }
   if (f.type === "expenses") {
@@ -375,7 +384,7 @@ export async function buildReport(db: Db, f: ReportFilters): Promise<ReportRespo
     const allRows:ReportRow[]=ordered.flatMap<ReportRow>(document=>{
       const selected=(reportNetLines(document) as Document[]).filter(line=>lineMatches(line,f,categoryScope)),party=String(partyNames.get(String(document.partyId))??document.partyName??""),sign=purchaseSign(document);
       if(hasProductFilter)return selected.map(line=>({id:String(document.id)+"-"+String(line.id??line.productId),documentId:String(document.id),number:displayDocumentNumber(document),occurredAt:String(document.occurredAt),...invoiceReportingFields(document),party,partyId:String(document.partyId??""),product:String(identities.get(String(line.productId))?.name??line.description??"").trim()||"منتج غير متاح",productMissing:!String(identities.get(String(line.productId))?.name??line.description??"").trim(),sku:String(identities.get(String(line.productId))?.sku??line.sku??"—")||"—",quantity:sign*n(line.quantity),unitPrice:n(line.unitPrice),total:sign*n(line.lineTotal)}));
-      return[{id:String(document.id),documentId:String(document.id),number:displayDocumentNumber(document),occurredAt:String(document.occurredAt),...invoiceReportingFields(document),party,partyId:String(document.partyId??""),employeeId:document.employeeId?String(document.employeeId):undefined,paymentMethod:String(document.paymentMethod??""),title:String(document.title??document.employeeName??""),expenseCategory:String(document.expenseCategoryName??""),expenseCategoryId:String(document.expenseCategoryId??""),total:sign*n(document.total),paid:sign*n(document.paidTotal),due:sign*n(document.dueTotal)}];
+      return[{id:String(document.id),documentId:String(document.id),number:displayDocumentNumber(document),occurredAt:String(document.occurredAt),...invoiceReportingFields(document),party,partyId:String(document.partyId??""),employeeId:document.employeeId?String(document.employeeId):undefined,paymentMethod:String(document.paymentMethod??""),...tenderFields(document),title:String(document.title??document.employeeName??""),expenseCategory:String(document.expenseCategoryName??""),expenseCategoryId:String(document.expenseCategoryId??""),total:sign*n(document.total),paid:sign*n(document.paidTotal),due:sign*n(document.dueTotal)}];
     });
     return{report:f.type,from:f.from!,to:f.to!,summary:{count:original.totalRows,returnCount:all.length-original.totalRows,total:all.reduce((sum,document)=>sum+purchaseSign(document)*netValue(document),0),quantity:all.reduce((sum,document)=>sum+purchaseSign(document)*((document.lines??[]) as Document[]).filter(line=>lineMatches(line,f,categoryScope)).reduce((lineSum,line)=>lineSum+n(line.quantity),0),0),paid:all.reduce((sum,document)=>sum+purchaseSign(document)*n(document.paidTotal),0),due:all.reduce((sum,document)=>sum+purchaseSign(document)*n(document.dueTotal),0)},rows:pageReportRows(sortReportRows(allRows,f),f),meta:pagination(allRows.length,f)};
   }

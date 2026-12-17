@@ -35,7 +35,7 @@ const assembled=await esbuild.build({
       }
       for(const [from,to] of Object.entries(assets))code=code.replaceAll(from,to);
       if(/\bsessionStorage\b/.test(code))code='import { storage as previewSession } from "' + path.relative(path.dirname(args.path),path.resolve("preview/store.mjs")).replaceAll("\\","/") + '";\n'+code.replace(/\b(?:window\.)?sessionStorage\b/g,"previewSession");
-      return {contents:code,loader:args.path.endsWith(".tsx")?"tsx":"ts"};
+      return {contents:code,loader:args.path.endsWith("x")?"tsx":"ts"};
     });
   }}]
 });
@@ -46,7 +46,7 @@ const { Scanner }=require("@tailwindcss/oxide");
 const scanner=new Scanner({sources:[{base:path.resolve("app"),pattern:"**/*.{ts,tsx}",negated:false}]});
 const baseStyles=await tailwind.compile('@layer theme, base, components, utilities;\n@layer theme {'+read(path.join(tw,"theme.css"))+'}\n@layer base {'+read(path.join(tw,"preflight.css"))+'}\n@layer utilities {@tailwind utilities;}');
 css=css.replace('@import "tailwindcss";',()=>baseStyles.build(scanner.scan()));
-if(!baseline)css+="\n"+read("preview/preview.css");
+
 const html='<!doctype html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; img-src data: blob:; font-src data:; connect-src \'none\'; form-action \'none\'"><title>الكرنه · معاينة كونتا أوفلاين 2 · Version 7</title><style>'+css+'\n#root{display:contents}</style></head><body><div id="root"></div><script>'+assembled.outputFiles[0].text.replace(/<\/script/gi,"<\\/script")+'</script></body></html>';
 fs.writeFileSync(output,html);
 console.log("HTML",output,fs.statSync(output).size);

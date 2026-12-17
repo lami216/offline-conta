@@ -171,5 +171,5 @@ test('new journal schema is opt-in, rejects bad sequences and keeps an old gener
   assert.throws(()=>backup.parseAndValidateBackup(JSON.stringify(bad)),/سجل النشاط/);
   const old={id:'old',action:'sale.update',status:'committed',entityId:'old-document',createdAt:'2020-01-01T00:00:00.000Z'};
   activity.validateActivityRecords([old]);assert.deepEqual(old,{id:'old',action:'sale.update',status:'committed',entityId:'old-document',createdAt:'2020-01-01T00:00:00.000Z'});
-  assert.equal(db.native.prepare('SELECT max(version) version FROM schema_migrations').get().version,10);
+  assert.equal(db.native.prepare('SELECT max(version) version FROM schema_migrations').get().version,11);
 });

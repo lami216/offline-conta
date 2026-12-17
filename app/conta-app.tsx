@@ -1093,10 +1093,10 @@ function PaymentAccountSelect({accounts,value,onChange,placeholder=tr("اختر 
   return <select ref={selectRef} {...props} className={`payment-account-select ${className}`.trim()} value={value??""} required={required} disabled={disabled} onChange={event=>onChange(event.target.value)}><option value="">{placeholder}</option>{options.map(account=><option key={account.id} value={account.id}>{account.name}{account.isArchived?` (${tr("مؤرشف")})`:""}</option>)}</select>
 }
 
-function confirmInvoiceDay(day: string, editing: string | null, confirm: ReturnType<typeof useAppConfirm>) {
+function confirmInvoiceDay(day: string, editing: string | null, confirmAction: ReturnType<typeof useAppConfirm>) {
   const today = localBusinessDay();
   if (editing || !day || day === today) return true;
-  return confirm({tone:"warning", title:tr("invoice.accountingDate"), message:tr("changes.confirmDate",{day,today})});
+  return confirmAction({tone:"warning", title:tr("invoice.accountingDate"), message:tr("changes.confirmDate",{day,today})});
 }
 
 function useCurrentShopDay() {

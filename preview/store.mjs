@@ -14,8 +14,10 @@ function scopedStorage(){
   };
 }
 export const storage=scopedStorage();
-export function resetDemo(){
-  if(window.confirm("إعادة المعاينة إلى الأمثلة الأولى ومسح التجارب في هذا التبويب؟")){storage.clear();window.location.reload()}
+export async function resetDemo(confirmAction){
+  const fr=document.documentElement.lang==="fr";
+  const message=fr?"Effacer les essais de cet onglet et rétablir les exemples ?":"إعادة المعاينة إلى الأمثلة الأولى ومسح التجارب في هذا التبويب؟";
+  if(await confirmAction({message,tone:"danger",confirmLabel:fr?"Rétablir":"إعادة"})){storage.clear();window.location.reload()}
 }
 const actor={type:"local",name:"بيانات تجريبية"};
 const find=(rows,id)=>rows.find(x=>x.id===id);

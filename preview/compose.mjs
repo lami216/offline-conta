@@ -61,8 +61,8 @@ export function compose(src) {
   s=once(s,'<ProductForm key=', '<PackProduct Picker={SearchableSelect} Num={Num} Frame={FramedSection} key=');
   s=once(s,'function paymentName(record:DocumentRecord,data:BootstrapData){','function paymentName(record:DocumentRecord,data:BootstrapData){if(record.settlementLabel)return record.settlementLabel;');
   s=once(s,'if (credit) return `${customer} · ${tr("ملاحظة")}`;', 'if(credit)return customer+" · "+(document.dueTotal<document.total?money(document.dueTotal)+" ":"")+(window.document.documentElement.lang==="ar"?"دين":"Crédit");');
-  s=span(s,'<form action="/api/auth/logout"', '</form>', '<form onSubmit={e=>{e.preventDefault();resetDemo()}}><button className="logout-button" title="إعادة ضبط بيانات المعاينة" aria-label="إعادة ضبط بيانات المعاينة"><RefreshCw/></button>');
-  s=span(s,'<form action="/api/auth/logout"', '</form>', '<form onSubmit={e=>{e.preventDefault();resetDemo()}}><button className="logout-button" title="إعادة ضبط بيانات المعاينة" aria-label="إعادة ضبط بيانات المعاينة"><RefreshCw/><span>{locale==="ar"?"إعادة":"Rétablir"}</span></button>');
+  s=span(s,'<form action="/api/auth/logout"', '</form>', '<form onSubmit={e=>{e.preventDefault();resetDemo(confirmAction)}}><button className="logout-button" title="إعادة ضبط بيانات المعاينة" aria-label="إعادة ضبط بيانات المعاينة"><RefreshCw/></button>');
+  s=span(s,'<form action="/api/auth/logout"', '</form>', '<form onSubmit={e=>{e.preventDefault();resetDemo(confirmAction)}}><button className="logout-button" title="إعادة ضبط بيانات المعاينة" aria-label="إعادة ضبط بيانات المعاينة"><RefreshCw/><span>{locale==="ar"?"إعادة":"Rétablir"}</span></button>');
   s=s.replace('data.principal.principalType==="local"&&<strong>{tr("دخول مباشر")}</strong>','<strong>{locale==="ar"?"معاينة":"Démo"}</strong>');
   return 'import {PaymentPanel,PackProduct,PackHint} from "../preview/controls.jsx";\n'+
     'import {split,normalizeLine,editAmount} from "../preview/math.mjs";\n'+

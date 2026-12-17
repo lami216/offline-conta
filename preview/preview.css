@@ -1,0 +1,58 @@
+.workspace-checkout .p2-pay { display:grid;align-content:start;gap:7px;min-width:0;padding:1px; }
+.p2-pay .p2-label { display:flex;justify-content:space-between;align-items:center;gap:4px;color:#425754;font-size:11px;font-weight:750;line-height:1.5 }
+.p2-label span+span {color:#6a7979;font-size:10px}
+.p2-label .p2-required { color:#a34a0c }
+.p2-row,.p2-party {display:grid;align-items:center;min-width:0;gap:5px;grid-template-columns:minmax(0,1fr)}
+.p2-row.is-split { grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) 24px }
+.p2-party {grid-template-columns:minmax(0,1fr) auto}
+.p2-party>div,.p2-party .combobox,.p2-row>* {min-width:0;width:100%;max-width:100%}
+.p2-pay .p2-row select,.p2-pay .p2-row input,.p2-pay .p2-party .combobox-trigger { background-color:#fff;width:100%;height:35px;min-height:35px;border:1px solid #bacbc9;border-radius:6px;box-shadow:none;font:inherit;font-size:12px;padding:4px 7px }
+.p2-pay .p2-row select {padding-inline:5px 2px}
+.p2-pay .p2-row input {font-weight:750;text-align:center;font-variant-numeric:tabular-nums}
+.p2-pay .p2-row .auto {background:#eff8f6;color:var(--brand);border-color:#abd4ce}
+.p2-pay .p2-party[data-required=true] .combobox-trigger {border-color:#db964c;background:#fffbf2}
+.p2-pay .p2-row :is(input,select):focus,.p2-product input:focus {outline:2px solid #6cb5a9;outline-offset:-1px}
+.p2-pay .p2-minus {display:grid;place-items:center;border-radius:5px;border:1px solid #d6e1df;background:white;padding:0;min-height:26px;color:#8f393a}
+.p2-pay .p2-minus:hover {background:#ffefed}
+.p2-pay .p2-plus {display:flex;align-items:center;justify-content:center;gap:5px;color:#09665c;background:#f1f9f7;border:1px dashed #95c3bc;border-radius:6px;font-size:12px;font-weight:700;min-height:32px;padding:3px 5px}
+.p2-pay .p2-plus:hover {background:#dff3ee}
+.p2-pay .p2-balance .due {margin:0;padding:0;background:none;border:0}
+.workspace-checkout:has(.p2-pay) .checkout-footer {padding-top:0;border-top:1px solid #cadbd8;gap:6px}
+.workspace-checkout:has(.p2-pay) .invoice-total {padding:13px 0;border:0;align-items:baseline}
+.workspace-checkout:has(.p2-pay) .invoice-total strong {direction:ltr;color:#103932}
+.workspace-checkout:has(.p2-pay) .checkout-footer .wide {border-radius:7px;font-size:15px;font-weight:750;min-height:44px}
+.p2-pay .p2-balance {display:grid;gap:5px;border-block:1px solid var(--line);padding:6px 1px;font-size:11px}
+.p2-balance>div {display:flex;justify-content:space-between;gap:5px}
+.p2-balance b {direction:ltr;color:#126d64}
+.p2-balance .due,.p2-balance .due b {color:#9b540e}
+.p2-balance .p2-recalc {width:fit-content;background:none;text-decoration:underline;min-height:18px;padding:0;font-size:10px;color:var(--brand);border:none}
+.p2-balance small,.p2-product small[role=alert] {color:#a52b38;font-size:11px}
+.invoice-table .p2-pack {display:flex;gap:4px;align-items:center;white-space:normal;flex-wrap:wrap;font-size:10px;line-height:1.4;color:#46635d;font-weight:600;margin-block-start:3px}
+.invoice-table .p2-pack .p2-unit {display:inline-flex;align-items:center;gap:3px;min-height:18px;height:auto;background:#e5f3f0;color:#11675b;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;border:0}
+.invoice-table .p2-unit svg {width:11px;height:11px}
+.product-modal:has(.p2-product){width:min(640px,calc(100vw - 30px));padding:0;overflow:hidden;max-height:94vh}
+.product-modal .p2-product {border:0;box-shadow:none;padding:0!important;max-height:92vh;display:flex!important;flex-direction:column;gap:0;min-height:0;background:white}
+.p2-product .product-form-head,.p2-product .product-form-actions {padding:10px 18px;flex-shrink:0;display:flex;justify-content:space-between;align-items:center;border:0}
+.p2-product .product-form-head {border-bottom:1px solid var(--line)}
+.p2-product .product-form-head h2 {font-size:17px}
+.p2-product .product-form-actions{border-top:1px solid var(--line);justify-content:flex-end;gap:8px}
+.p2-product .product-form-actions button {min-width:100px;padding:6px 16px;min-height:35px}
+.p2-product .p2-content {padding:11px 18px 10px;min-height:0;overflow:auto;display:grid;gap:9px}
+.p2-product .p2-info,.p2-prices,.p2-price-group {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.p2-prices {grid-template-columns:minmax(0,1fr)}
+.p2-product label {display:grid;align-content:start;gap:5px;font-size:12px;font-weight:700;color:#344c48}
+.p2-product label :is(input,select,.combobox-trigger){width:100%;height:34px;min-height:34px;background:white;color:#122c29;border:1px solid #bacbc9;border-radius:6px;padding-inline:9px;font-size:13px}
+.p2-product .p2-pack-size {display:flex;gap:10px;align-items:center;background:#ecf7f4;color:#0d6158;border-radius:8px;padding:10px 12px}
+.p2-pack-size div {flex:1;font-size:13px}
+.p2-pack-size small {display:block;font-size:11px;color:#55756f;margin-top:4px}
+.p2-pack-size label {width:38%}
+.p2-product .p2-expand{display:flex;align-items:center;justify-content:space-between;gap:7px;font-size:13px;color:var(--brand);font-weight:750;background:white;border:0;padding:9px 0 0;border-top:1px solid var(--line);border-radius:0}
+.p2-expand[aria-expanded=true] svg {transform:rotate(180deg)}
+.p2-extra {display:grid;gap:8px}
+.p2-product .p2-opening {padding:8px 12px!important}
+.p2-product .p2-opening:has(.p2-opening-date){display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);column-gap:8px;align-items:center}
+.p2-opening .p2-info{grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}
+.p2-product .p2-opening .p2-opening-date{display:inline-flex;gap:7px;align-items:center;margin-top:5px;font-size:11px}
+.p2-product .p2-opening label input[type=date]{min-height:26px;height:26px;width:132px;font-size:11px}
+.p2-stock-total{display:flex;justify-content:space-between;margin-top:7px;font-size:12px;color:#0d675e}
+@media(max-width:540px){.p2-product .p2-opening:has(.p2-opening-date){grid-template-columns:minmax(0,1fr)}.p2-product .p2-info,.p2-price-group{grid-template-columns:1fr}.p2-product .p2-pack-size {flex-wrap:wrap}.p2-pack-size label {width:100%}}

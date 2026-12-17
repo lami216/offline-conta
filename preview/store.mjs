@@ -1,9 +1,10 @@
+import { summarizePerformance } from "../lib/performance.ts";
 import { localShopDay, invoiceCreateDateTime } from "../lib/invoice-dates.ts";
 import { isReportChange } from "../lib/activity-changes.ts";
 import { calculatePartyFinancialSummaries } from "../app/party-metrics.ts";
-import { packing, round, split } from "./math.mjs";
+import { round, split, lockPack } from "./math.mjs";
 
-const key="alkarna-preview-v2:";
+const key="alkarna-preview-v4:";
 function scopedStorage(){
   const memory=new Map();
   return {
@@ -28,19 +29,35 @@ const settlement=(db,allocations)=>allocations.map(a=>getName(db,a.method)+" "+a
 function sample(){
   const data={principal:{principalType:"owner",name:"معاينة",permissions:[]},
     currency:{code:"MRU",availableCodes:["MRU"]},branding:{storeName:"الكرنه",storeLogoDataUrl:"",storePhone:"",storeAddress:"",registrationNumber:"",taxNumber:"",footerNote:"",nameFont:"tahoma",nameFontSize:24,nameFontWeight:800},
-    nextProductCode:106,nextDocumentSequences:{sale:101,purchase:51,expense:1},documents:[],events:[],
+    nextProductCode:114,nextDocumentSequences:{sale:101,purchase:51,expense:1},documents:[],events:[],
     financialMovements:[],movements:[],accountTransfers:[],employees:[],expenseCategories:[],partyFinancialSummaries:[],
     warehouses:[{id:"main",name:"المخزن الرئيسي",isSalesDefault:true}],
     categories:[{id:"food",name:"مواد غذائية"},{id:"drink",name:"مشروبات"}],
     parties:[["client","أحمد سالم","customer"],["client2","مريم محمد","customer"],["supplier","مؤسسة الأمانة","supplier"],["supplier2","تجارة الوفاء","supplier"]].map(([id,name,partyType])=>({id,name,phone:"",partyType,receivable:0,payable:0,net:0})),
     paymentAccounts:[["cash","نقدي","#148060"],["bankily","بنكيلي","#3159a0"],["masrivi","مصرفي","#c27818"],["seddad","السداد","#a7354d"]].map(([id,name,color])=>({id,name,code:id,color,icon:"wallet",isActive:true,allowNegativeBalance:false,openingBalance:50000,balance:50000,income:0,expenses:0,purchaseTotal:0})),
-    products:[["milk","حليب كامل الدسم",20,8,10,120],["water","ماء معدني 1.5 لتر",6,9,12,66],["juice","عصير برتقال",12,15,20,84],["tea","شاي أخضر",0,32,40,50],["sugar","سكر أبيض 1 كغ",10,25,30,90]].map(([id,name,packSize,pieceCost,piecePrice,openingStock],i)=>({
+    products:[["milk","حليب كامل الدسم",20,8,10,120],["water","ماء معدني 1.5 لتر",6,9,12,66],["juice","عصير برتقال",12,15,20,84],["tea","شاي أخضر",0,32,40,50],["sugar","سكر أبيض 1 كغ",10,25,30,90],
+      ["rice","أرز محلي 1 كغ",10,26,32,260],["coffee","قهوة محمصة",12,38,50,160],
+      ["dates","تمر 500 غ",10,32,45,210],["oil","زيت نباتي 1 لتر",6,45,55,120],
+      ["soap","صابون",24,8,12,200],["flour","دقيق 1 كغ",10,16,21,200],
+      ["biscuits","بسكويت بالحليب",24,7,10,280],["salt","ملح 500 غ",10,4,5,140]].map(([id,name,packSize,pieceCost,piecePrice,openingStock],i)=>({
       id,name,sku:String(i+101),barcode:"",categoryId:i===1||i===2?"drink":"food",packSize,pieceCost,piecePrice,boxCost:pieceCost*packSize,boxPrice:piecePrice*packSize,openingStock,
       wholesalePrice:null,openingWarehouseId:"main",openingCost:pieceCost,lastPurchaseCost:pieceCost,lastPurchaseCostSource:"opening",stocks:{main:openingStock}}))};
   const prior=new Date();prior.setDate(prior.getDate()-2);
   function invoice(type,id,q,price,method="cash",extra={}){
     const entry={productId:id,quantity:String(q),piecePrice:String(price),unitPrice:String(price),actualQuantity:""};
     return transact(data,{type,warehouseId:"main",tenders:[{method,amount:null}],lines:[{...entry,quantity:q,piecePrice:price,unitPrice:price,entry}],...extra});
+  }
+  // Standalone demo only. Build real sample invoices, so graphs react to edits and voids.
+  const basket=["rice","coffee","dates","oil","soap","flour","biscuits","salt"];
+  const days=[3,5,2,4,1,6,5,2,3,4,5,1,2,6,3,4,2,4,2,5,3,1,4,3,5,2,4,3,2];
+  data.nextDocumentSequences.sale=101-days.length*3;
+  for(let offset=days.length;offset>=1;offset--){
+    const day=new Date();day.setDate(day.getDate()-offset);
+    for(let i=0;i<3;i++){
+      const sku=basket[(offset*3+i)%basket.length],p=find(data.products,sku);
+      const units=days[offset-1]+(i===1?2:0)+(sku==="rice"?7:sku==="biscuits"?6:0);
+      invoice("sale.post",sku,units,p.piecePrice,i===0?"bankily":"cash",{businessDate:localShopDay(day)});
+    }
   }
   invoice("purchase.post","juice",12,15,"cash",{partyId:"supplier"});
   invoice("sale.post","tea",2,40,"cash",{businessDate:localShopDay(prior),partyId:"client2"});
@@ -113,7 +130,7 @@ function transact(db,b){
       requireValue(!db.products.some(x=>x.id!==id&&b.barcode&&x.barcode===b.barcode),"الباركود مستخدم لمنتج آخر");
       for(const key of ["name","categoryId","barcode","expiryDate","note"])p[key]=b[key];
       for(const key of ["pieceCost","piecePrice","wholesalePrice","boxCost","boxPrice","packSize"])p[key]=b[key]===""?null:+b[key];
-      if(!prev)Object.assign(p,{openingStock:b.openingStock,openingWarehouseId:b.openingWarehouseId,openingDate:b.openingDate,openingCost:b.openingStock?p.pieceCost:null});
+      if(!prev)Object.assign(p,{openingStock:b.openingStock,openingPieces:b.openingPieces,openingCartons:b.openingCartons,openingWarehouseId:b.openingWarehouseId,openingDate:b.openingDate,openingCost:b.openingStock?p.pieceCost:null});
     }
     if(prev)db.products[db.products.indexOf(prev)]=p;else db.products.unshift(p);
     rebuild(db);log(db,b.type,"product",id,prev,p);return id;
@@ -131,7 +148,7 @@ function transact(db,b){
     requireValue(quantity>0&&unitPrice>0&&Number.isFinite(quantity*unitPrice),"راجع الكمية والسعر");
     const lineTotal=l.lineTotal??Math.round(quantity*unitPrice);
     const costAtSale=old?.lines.find(a=>a.productId===l.productId)?.costAtSale??p.lastPurchaseCost??p.pieceCost;
-    const entry={...l.entry,packSnapshot:packing(p,l.entry,sale?"piecePrice":"unitPrice").snapshot};
+    const entry=lockPack(p,l.entry,sale?"piecePrice":"unitPrice");
     return {productId:p.id,description:p.name,quantity,unitPrice,lineTotal,entry,...(l.lineTotal!=null?{lineTotalMode:"exact"}:{}),
       ...(sale?{costAtSale,grossProfit:round(lineTotal-quantity*costAtSale)}:{})};
   });
@@ -184,6 +201,13 @@ export function installDemo(){
         let rows=db[q.get("resource")==="stockMovements"?"movements":q.get("resource")]||[];
         rows=rows.filter(d=>(!q.get("id")||d.id===q.get("id"))&&(!q.get("kind")||d.kind===q.get("kind"))&&(!q.get("q")||JSON.stringify(d).includes(q.get("q"))));
         return Response.json({rows,total:rows.length,page:1,pageSize:100});
+      }
+      if(pathname==="/api/reports"&&q.get("view")==="performance"){
+        const facts=db.documents.filter(d=>d.kind==="sale"&&d.status==="posted").flatMap(d=>d.lines.map(l=>({
+          documentId:d.id,productId:l.productId,product:l.description,quantity:l.quantity,revenue:l.lineTotal,
+          profit:l.grossProfit,costKnown:l.costAtSale!=null
+        })));
+        return Response.json(summarizePerformance(q.get("from"),q.get("to"),db.documents,facts,db.products));
       }
       if(pathname==="/api/reports"&&["sales","purchases"].includes(q.get("type"))){
         const kind=q.get("type")==="sales"?"sale":"purchase";

@@ -1,3 +1,4 @@
+import { summarizePerformance } from "./performance.ts";
 import { payrollExpenseEntries, payrollSummary } from "./payroll.ts";
 import { buildEmployeeLedger, employeeAccountRow } from "./employee-ledger.ts";
 import { buildPartyLedger, combinePartyLedgers, partyAccountLedgerDateSortKey } from "./party-ledger.ts";
@@ -589,4 +590,20 @@ export async function buildReport(db: Db, f: ReportFilters): Promise<ReportRespo
     (f.allTime||(String(document.businessDate)>=f.from!&&String(document.businessDate)<=f.to!))).map(document=>detailRow(document,n(document.total)));
   return{report:"overview",from:f.from!,to:f.to!,summary:{sales,salesCost:p.cost,salesProfit:p.profit,costKnown:p.costKnown,unknownRevenue:p.unknownRevenue,purchases:netPurchases,expenses,ordinaryExpenses,netOperatingResult,currentWorkersOwed:payroll.currentOwed,currentWorkersUnpaidWages:payroll.currentUnpaidWages,currentWorkersReceivable:payroll.currentReceivable,workersPaid:payroll.paidPeriod,workersExpense:payroll.paidPeriod,workersAccrued:payroll.accrualPeriod,workersProfitExpense,workersReserveChange:payroll.reserveChange,ownerAvailableProfit,profit:p.profit,currentReceivable,currentPayable,currentInventoryValue,currentAccountsBalance,customerReceivables:currentReceivable,supplierPayables:currentPayable,bankBalance:currentAccountsBalance,inventoryValue:currentInventoryValue,customerCount:typedParties.filter(p=>p.partyType==="customer").length,supplierCount:typedParties.filter(p=>p.partyType==="supplier").length,traderCount:typedParties.filter(p=>p.partyType==="trader").length,employeeCount:employeeRows.length},payroll,rows:[],invoices,parties:partyRows,bankAccounts,warehouseValues,overviewDetails:{sales:salesDetails,purchases:purchaseDetails,expenses:expenseDetails,salesProfit:salesProfitDetails,workersAccrued:workersAccruedDetails},meta:pagination(invoices.length,f)};
 
+}
+
+/** A read-only view of the same posted sales and signed legacy returns used by the ledger. */
+export async function buildSalesPerformance(db: Db, from: string, to: string) {
+  const url=new URL("http://localhost/api/reports?type=sales");
+  url.searchParams.set("from",from);
+  url.searchParams.set("to",to);
+  const filters=parseReportFilters(url);
+  const [sales,returns,catalog]=await Promise.all([
+    accountingDocuments(db,filters,{kind:"sale",status:"posted"}),
+    db.collection("documents").find({kind:"return",status:"posted",...matchDate(filters)}).toArray(),
+    db.collection("products").find().project({id:1,name:1,sku:1,isArchived:1}).toArray()
+  ]);
+  const documents=[...sales,...returns];
+  const facts=await saleFacts(db,documents,filters);
+  return summarizePerformance(from,to,documents,facts,catalog);
 }

@@ -23,7 +23,7 @@ function editor(s,sale){
     'setPayment=()=>setTenders([{method:"",amount:null}]), incomplete=!!state.reason||(state.needsParty&&!partyId)'+(sale?',':';'));
   repl('lines, payment, partyId,','lines, tenders, partyId,');
   repl('payment !== "" || invoiceDay','(tenders.length>1 || tenders[0].method!=="") || invoiceDay');
-  repl('const loadedLines = document.lines.map(line => (','const loadedLines = document.lines.map(line => line.entry || (');
+  repl('const loadedLines = document.lines.map(line => ({','const loadedLines = document.lines.map(line => restoreEntry(line,"'+field+'") || ({countUnit:"piece",forceUnit:"piece",packSnapshot:{size:0},');
   repl('const loadedPayment = document.paymentMethod ?? "note",','const loadedParts = document.tenders || [{method:document.paymentMethod??"note",amount:null}],');
   repl('setPayment(loadedPayment);','setTenders(loadedParts);');
   repl('payment: loadedPayment,','tenders: loadedParts,');
@@ -31,16 +31,27 @@ function editor(s,sale){
   repl('patch.lineTotal!==undefined?updateInvoiceLineAmount(line,"'+field+'","total",patch.lineTotal)',
     'patch.lineTotal!==undefined?(editAmount(product,line,"'+field+'",patch.lineTotal)??updateInvoiceLineAmount(line,"'+field+'","total",patch.lineTotal))');
   repl('invoiceDraftTotalText('+row+',"'+field+'")',row+'.lineTotal ?? invoiceDraftTotalText(normalizeLine('+product+','+row+',"'+field+'"),"'+field+'")');
-  repl('<ProductName name={'+product+'.name}/></td>', '<ProductName name={'+product+'.name}/><PackHint product={'+product+'} line={'+row+'} field="'+field+'" change={next=>setLines(prev=>prev.map(x=>x.productId===next.productId?next:x))}/></td>');
+  const quantityField='<Num value={'+row+'.quantity} onChange={value => '+(sale?'updateSaleLine':'updatePurchaseLine')+'('+product+', { quantity: value })} />';
+  repl(quantityField,'<MixedQuantity product={'+product+'} line={'+row+'} field="'+field+'" change={next=>setLines(prev=>prev.map(x=>x.productId===next.productId?next:x))}>'+quantityField.replace('<Num ', '<Num ariaLabel={tr("الكمية")} ')+'</MixedQuantity>');
+  const priceField='<Num value={'+row+'.'+field+'} onChange={value => '+(sale?'updateSaleLine':'updatePurchaseLine')+'('+product+', { '+field+': value })} />';
+  const commitPrice='onBlur={()=>setLines(prev=>prev.map(x=>x.productId==='+row+'.productId&&x.priceTouched&&+x.'+field+'>0?lockPack('+product+',x,"'+field+'"):x))}';
+  repl(priceField,'<span className="price-entry" '+commitPrice+'>'+priceField.replace('<Num ', '<Num ariaLabel={tr("السعر")} ')+'</span><PriceBasis product={'+product+'} line={'+row+'} field="'+field+'"/>');
+  repl('updateInvoiceLineAmount(line,"'+field+'","quantity",patch.quantity)',
+       'updateInvoiceLineAmount({...line,manualPack:undefined},"'+field+'","quantity",patch.quantity)');
   repl('updateInvoiceLineAmount(line,"'+field+'","price",patch.'+field+')',
-    'updateInvoiceLineAmount({...line,forceUnit:undefined},"'+field+'","price",patch.'+field+')');
+    'updateInvoiceLineAmount({...line,priceTouched:true,forceUnit:undefined},"'+field+'","price",patch.'+field+')');
+  repl('updateInvoiceLineAmount(line,"'+field+'","quantity",String(val(line.quantity)+1))',
+    'incrementPack('+product+',line,"'+field+'")');
   if(sale){
+    repl('{ ...lineFor(p), piecePrice: String(sellingPrice(p, priceMode)) }','{ ...lineFor(p), forceUnit:"piece", piecePrice: String(sellingPrice(p, priceMode)) }');
+    repl('if (val(existing.quantity) >= available)', 'if (packing(p,incrementPack(p,existing,"piecePrice"),"piecePrice").pieces > available)');
     repl('validateSaleDraft(lines,','validateSaleDraft(accounted,');
     repl('paidAmount: payment === "note" ? 0 : total,','paidAmount:state.paid,');
     repl('lines: lines.map((l) => ({','tenders,allocations:state.allocations,lines: accounted.map((l,i) => ({entry:lines[i],');
     repl('setLines(current => applyPriceMode(current, data.products, mode).map(resetInvoiceLineAmount));',
-      'setLines(current=>applyPriceMode(current,data.products,mode).map(l=>({...resetInvoiceLineAmount(l),forceUnit:undefined})));');
+      'setLines(current=>applyPriceMode(current,data.products,mode).map((l,i)=>repricePack(data.products.find(p=>p.id===l.productId),current[i],l.piecePrice)));');
   }else{
+    repl('[purchaseLineFor(product), ...current]','[{...purchaseLineFor(product),forceUnit:"piece"}, ...current]');
     repl('lines: lines.map(line => ({ productId:', 'tenders,allocations:state.allocations,lines: accounted.map((line,i) => ({entry:lines[i],productId:');
   }
   const begin=s.indexOf('<div className="invoice-meta-row"');
@@ -64,7 +75,8 @@ export function compose(src) {
   s=span(s,'<form action="/api/auth/logout"', '</form>', '<form onSubmit={e=>{e.preventDefault();resetDemo(confirmAction)}}><button className="logout-button" title="إعادة ضبط بيانات المعاينة" aria-label="إعادة ضبط بيانات المعاينة"><RefreshCw/></button>');
   s=span(s,'<form action="/api/auth/logout"', '</form>', '<form onSubmit={e=>{e.preventDefault();resetDemo(confirmAction)}}><button className="logout-button" title="إعادة ضبط بيانات المعاينة" aria-label="إعادة ضبط بيانات المعاينة"><RefreshCw/><span>{locale==="ar"?"إعادة":"Rétablir"}</span></button>');
   s=s.replace('data.principal.principalType==="local"&&<strong>{tr("دخول مباشر")}</strong>','<strong>{locale==="ar"?"معاينة":"Démo"}</strong>');
-  return 'import {PaymentPanel,PackProduct,PackHint} from "../preview/controls.jsx";\n'+
-    'import {split,normalizeLine,editAmount} from "../preview/math.mjs";\n'+
+  s=once(s,'const normalized=e.target.value.replace(",",".")','const normalized=e.target.value.replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[٫,]/g,".")');
+  return 'import {PaymentPanel,PackProduct,PriceBasis,MixedQuantity} from "../preview/controls.jsx";\n'+
+    'import {split,normalizeLine,editAmount,restoreEntry,packing,lockPack,repricePack,incrementPack} from "../preview/math.mjs";\n'+
     'import {resetDemo} from "../preview/store.mjs";\n'+s;
 }

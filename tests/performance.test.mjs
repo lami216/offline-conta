@@ -3,7 +3,7 @@ import test from "node:test";
 import Database from "better-sqlite3";
 import { ensureDatabaseSchema, SqliteDatabase } from "../lib/sqlite.ts";
 import { buildReport, buildSalesPerformance, parseReportFilters } from "../lib/reports.ts";
-import { rankProducts, summarizePerformance } from "../lib/performance.ts";
+import { bestMonth, calendarPeriod, rankProducts, summarizePerformance } from "../lib/performance.ts";
 
 const day="2026-12-17", at=day+"T12:01:00.000Z";
 const product=(id,extra={})=>({id,sku:id,name:"Product "+id,...extra});
@@ -70,4 +70,62 @@ test("the complete period counts even when more than one report page exists",asy
   await db.collection("documents").insertMany(Array.from({length:214},(_,i)=>sale(String(i),[line("p",1)],{paidTotal:10})));
   const info=await buildSalesPerformance(db,day,day);
   assert.equal(info.totals.count,214);assert.equal(info.products[0].units,214);assert.equal(info.totals.paid,2140);
+});
+
+test("calendar years always include twelve months and keep the full February of leap years",()=>{
+  const year=calendarPeriod(2024);
+  assert.deepEqual(year,{from:"2024-01-01",to:"2024-12-31"});
+  assert.equal(calendarPeriod(2024,2).to,"2024-02-29");
+  assert.equal(calendarPeriod(2025,2).to,"2025-02-28");
+  assert.equal(calendarPeriod(2025,12).to,"2025-12-31");
+  assert.throws(()=>calendarPeriod(2024,13));
+  const points=summarizePerformance(year.from,year.to,[],[],[]).series;
+  assert.equal(points.length,12);
+  assert.equal(bestMonth(points),null);
+  points[0].revenue=11;points[5].revenue=22;points[8].revenue=22;
+  assert.equal(bestMonth(points).key,"2024-06");
+});
+test("annual dashboard matches monthly reports, discounts, posted customers and hourly figures",async t=>{
+  const db=setup(t);
+  await db.collection("productCategories").insertMany([{id:"a",name:"Beverages"},{id:"b",name:"Other"}]);
+  await db.collection("products").insertMany([product("p",{categoryId:"a"}),product("q",{categoryId:"b"})]);
+  const inJune=new Date(2026,5,22,9,15).toISOString();
+  await db.collection("documents").insertMany([
+    sale("invoice",[line("p",5),line("p",2),line("q",3)],{occurredAt:inJune,invoiceDateVersion:1,businessDate:"2026-05-12",
+      partyId:"person",partyName:"Test customer",total:90,paidTotal:80,dueTotal:10}),
+    sale("other",[line("q",1)],{occurredAt:new Date(2026,5,22,15,30).toISOString(),paidTotal:10}),
+    sale("return",[line("p",1)],{kind:"return",occurredAt:inJune,parentDocumentId:"invoice",partyId:"person",partyName:"Test customer"}),
+    sale("cancelled",[line("q",100)],{occurredAt:inJune,status:"voided"}),
+    sale("old",[line("p",2)],{occurredAt:"2025-12-23T00:00:00Z"})
+  ]);
+  const data=await buildSalesPerformance(db,"2026-01-01","2026-12-31");
+  const may=await buildSalesPerformance(db,"2026-05-01","2026-05-31");
+  assert.equal(data.totals.revenue,90);
+  assert.equal(data.series.length,12);
+  assert.equal(data.series[4].revenue,may.totals.revenue);
+  assert.equal(data.series[5].revenue,0);
+  assert.equal(bestMonth(data.series).key,"2026-05");
+  assert.equal(data.discounts,10);
+  assert.equal(data.discountedSales,1);
+  assert.equal(data.hours.length,24);
+  assert.equal(data.hours[9].count,1);
+  assert.equal(data.hours[9].paid,80);
+  assert.equal(data.hours[9].revenue,80);
+  assert.equal(data.hours[15].count,1);
+  assert.equal(data.hours.reduce((s,x)=>s+x.revenue,0),data.totals.revenue);
+  assert.equal(data.hours.reduce((s,x)=>s+x.count,0),2);
+  assert.equal(data.groups.find(g=>g.name==="Beverages").revenue,53);
+  assert.equal(data.groups.find(g=>g.name==="Beverages").invoices,1);
+  assert.equal(data.groups.find(g=>g.name==="Other").revenue,37);
+  assert.deepEqual(data.customers.map(c=>[c.id,c.revenue,c.invoices]),[["person",80,1],["",10,1]]);
+});
+test("date-only rows are not fabricated midnight sales and equal names keep independent ids",()=>{
+  const rows=["1","2"].map(id=>sale(id,[line("p",2)],{partyId:id,partyName:"Same",occurredAt:day}));
+  const facts=rows.map(r=>({documentId:r.id,productId:"p",quantity:2,revenue:20,profit:4}));
+  const data=summarizePerformance(day,day,rows,facts,[]);
+  assert.equal(data.hours[0].count,0);
+  assert.equal(data.unclocked.count,2);
+  assert.equal(data.unclocked.revenue,40);
+  assert.equal(data.customers.length,2);
+  assert.equal(data.groups[0].id,"");
 });

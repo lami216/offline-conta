@@ -4,7 +4,7 @@ import { isReportChange } from "../lib/activity-changes.ts";
 import { calculatePartyFinancialSummaries } from "../app/party-metrics.ts";
 import { round, split, lockPack } from "./math.mjs";
 
-const key="alkarna-preview-v4:";
+const key="alkarna-preview-v5:";
 function scopedStorage(){
   const memory=new Map();
   return {
@@ -32,15 +32,15 @@ function sample(){
     nextProductCode:114,nextDocumentSequences:{sale:101,purchase:51,expense:1},documents:[],events:[],
     financialMovements:[],movements:[],accountTransfers:[],employees:[],expenseCategories:[],partyFinancialSummaries:[],
     warehouses:[{id:"main",name:"المخزن الرئيسي",isSalesDefault:true}],
-    categories:[{id:"food",name:"مواد غذائية"},{id:"drink",name:"مشروبات"}],
-    parties:[["client","أحمد سالم","customer"],["client2","مريم محمد","customer"],["supplier","مؤسسة الأمانة","supplier"],["supplier2","تجارة الوفاء","supplier"]].map(([id,name,partyType])=>({id,name,phone:"",partyType,receivable:0,payable:0,net:0})),
+    categories:[{id:"food",name:"مواد غذائية"},{id:"drink",name:"مشروبات"},{id:"fruit",name:"تمور وفواكه"},{id:"home",name:"مواد تنظيف"},{id:"snack",name:"بسكويت وحلويات"}],
+    parties:[["client","أحمد سالم","customer"],["client2","مريم محمد","customer"],["client3","الحسن علي","customer"],["client4","فاطمة سيدي","customer"],["client5","سالم محمود","customer"],["supplier","مؤسسة الأمانة","supplier"],["supplier2","تجارة الوفاء","supplier"]].map(([id,name,partyType])=>({id,name,phone:"",partyType,receivable:0,payable:0,net:0})),
     paymentAccounts:[["cash","نقدي","#148060"],["bankily","بنكيلي","#3159a0"],["masrivi","مصرفي","#c27818"],["seddad","السداد","#a7354d"]].map(([id,name,color])=>({id,name,code:id,color,icon:"wallet",isActive:true,allowNegativeBalance:false,openingBalance:50000,balance:50000,income:0,expenses:0,purchaseTotal:0})),
     products:[["milk","حليب كامل الدسم",20,8,10,120],["water","ماء معدني 1.5 لتر",6,9,12,66],["juice","عصير برتقال",12,15,20,84],["tea","شاي أخضر",0,32,40,50],["sugar","سكر أبيض 1 كغ",10,25,30,90],
       ["rice","أرز محلي 1 كغ",10,26,32,260],["coffee","قهوة محمصة",12,38,50,160],
       ["dates","تمر 500 غ",10,32,45,210],["oil","زيت نباتي 1 لتر",6,45,55,120],
       ["soap","صابون",24,8,12,200],["flour","دقيق 1 كغ",10,16,21,200],
       ["biscuits","بسكويت بالحليب",24,7,10,280],["salt","ملح 500 غ",10,4,5,140]].map(([id,name,packSize,pieceCost,piecePrice,openingStock],i)=>({
-      id,name,sku:String(i+101),barcode:"",categoryId:i===1||i===2?"drink":"food",packSize,pieceCost,piecePrice,boxCost:pieceCost*packSize,boxPrice:piecePrice*packSize,openingStock,
+      id,name,sku:String(i+101),barcode:"",categoryId:({water:"drink",juice:"drink",tea:"drink",coffee:"drink",dates:"fruit",soap:"home",biscuits:"snack"})[id]||"food",packSize,pieceCost,piecePrice,boxCost:pieceCost*packSize,boxPrice:piecePrice*packSize,openingStock,
       wholesalePrice:null,openingWarehouseId:"main",openingCost:pieceCost,lastPurchaseCost:pieceCost,lastPurchaseCostSource:"opening",stocks:{main:openingStock}}))};
   const prior=new Date();prior.setDate(prior.getDate()-2);
   function invoice(type,id,q,price,method="cash",extra={}){
@@ -50,13 +50,39 @@ function sample(){
   // Standalone demo only. Build real sample invoices, so graphs react to edits and voids.
   const basket=["rice","coffee","dates","oil","soap","flour","biscuits","salt"];
   const days=[3,5,2,4,1,6,5,2,3,4,5,1,2,6,3,4,2,4,2,5,3,1,4,3,5,2,4,3,2];
-  data.nextDocumentSequences.sale=101-days.length*3;
+  const clients=["client","client2","client3","client4","client5",null];
+  const history=[];
+  const today=new Date();
+  const start=new Date(today.getFullYear(),0,1);
+  const levels=[22,29,24,36,30,45,38,52,43,57,49,61];
+  for(let month=0;month<12;month++){
+    for(let n=0;n<5;n++){
+      const date=new Date(start.getFullYear()-1,month,2+n*5,8+(n*3+month)%13,15);
+      history.push([basket[(month*2+n)%basket.length],Math.ceil(levels[(month+3)%12]*(2+n%4)/7),date]);
+    }
+  }
+  for(let month=0;month<12;month++){
+    for(let n=0;n<9;n++){
+      const date=new Date(start.getFullYear(),month,1+n*3,8+((month*3+n*5)%14),n*5);
+      if((today.getTime()-date.getTime())<30*86400000)continue;
+      history.push([basket[(month*2+n)%basket.length],Math.ceil(levels[month]*(3+(n%4))/7),date]);
+    }
+  }
+  for(const p of data.products){
+    if(basket.includes(p.id)){p.openingStock+=1450;p.stocks.main+=1450}
+  }
+  data.nextDocumentSequences.sale=Math.max(1,101-days.length*3-history.length);
+  for(const [index,[sku,units,date]] of history.entries()){
+    const p=find(data.products,sku);
+    invoice("sale.post",sku,units,p.piecePrice,index%2?"bankily":"cash",{demoTime:date,partyId:clients[(index+Math.floor(index/7))%clients.length]});
+  }
   for(let offset=days.length;offset>=1;offset--){
     const day=new Date();day.setDate(day.getDate()-offset);
     for(let i=0;i<3;i++){
       const sku=basket[(offset*3+i)%basket.length],p=find(data.products,sku);
       const units=days[offset-1]+(i===1?2:0)+(sku==="rice"?7:sku==="biscuits"?6:0);
-      invoice("sale.post",sku,units,p.piecePrice,i===0?"bankily":"cash",{businessDate:localShopDay(day)});
+      day.setHours(8+((offset*3+i*7)%14),5+offset,0,0);
+      invoice("sale.post",sku,units,p.piecePrice,i===0?"bankily":"cash",{demoTime:new Date(day),partyId:clients[(offset+i*2)%6]});
     }
   }
   invoice("purchase.post","juice",12,15,"cash",{partyId:"supplier"});
@@ -157,7 +183,7 @@ function transact(db,b){
   const party=find(db.parties,b.partyId);
   requireValue(!result.needsParty||party&&(party.partyType==="trader"||party.partyType===(sale?"customer":"supplier")),"يلزم تحديد صاحب الدين");
   const sequence=old?.sequence??db.nextDocumentSequences[kind]++;
-  const current=new Date();
+  const current=b.demoTime instanceof Date?b.demoTime:new Date();
   const doc={...(old||{...invoiceCreateDateTime(b.businessDate,current),recordedDay:localShopDay(current)}),id,sequence,kind,number:String(sequence),status:"posted",
     revision:old?old.revision+1:0,partyId:party?.id||null,partyName:party?.name||(sale?"بيع مباشر":"شراء مباشر"),warehouseId:b.warehouseId,
     warehouseName:find(db.warehouses,b.warehouseId)?.name,lines,total,paidTotal:result.paid,cashAmount:result.paid,dueTotal:result.due,
@@ -207,7 +233,7 @@ export function installDemo(){
           documentId:d.id,productId:l.productId,product:l.description,quantity:l.quantity,revenue:l.lineTotal,
           profit:l.grossProfit,costKnown:l.costAtSale!=null
         })));
-        return Response.json(summarizePerformance(q.get("from"),q.get("to"),db.documents,facts,db.products));
+        return Response.json(summarizePerformance(q.get("from"),q.get("to"),db.documents,facts,db.products,db.categories));
       }
       if(pathname==="/api/reports"&&["sales","purchases"].includes(q.get("type"))){
         const kind=q.get("type")==="sales"?"sale":"purchase";

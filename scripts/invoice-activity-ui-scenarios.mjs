@@ -52,7 +52,8 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     await fill(row + " td:nth-child(3) input", kind === "purchase" ? 10 : 25);
     assert(await evaluate(`Boolean(document.querySelector(${JSON.stringify(workspace + " .workspace-checkout .invoice-accounting-date")}))`), "Accounting date belongs with payment controls");
     await fill(workspace + " .invoice-accounting-date input", dates[kind]);
-    await click(workspace + " .invoice-meta-row .secondary");
+    await fill(workspace + " .workspace-checkout .payment-account-select", "note");
+    assert(await evaluate(`Boolean(document.querySelector(${JSON.stringify(workspace + " .p2-party[data-required=true]") }))`), "Debt requires a party");
     await choose(workspace + (kind === "sale" ? " .pos-customer-compact" : " .purchase-supplier") + " .combobox-trigger", partyName + " (تاجر)");
     if (kind === "sale") layouts = await captureControlLayouts({ cdp, screenshot, scope: workspace + " .invoice-editor-toolbar", name: "invoice-accounting-date-ar", widths: [1280, 760, 480] });
     const started = Date.now();

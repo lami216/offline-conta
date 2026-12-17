@@ -31,7 +31,9 @@ export async function runOpeningClearanceScenarios({ cdp, origin, database, scre
   const createOpened=async(name,quantity,cost,price)=>{
     await view("products",".products-page");await click(".products-page .workspace-toolbar button.primary");
     await until(()=>evaluate('Boolean(document.querySelector(".product-form"))'),"new product form");
-    for(const[label,value]of [["اسم المنتج",name],["سعر الشراء للفرد",cost],["سعر البيع للفرد",price],["رصيد البداية",quantity]])await fillLabel(label,value);
+    for(const[label,value]of [["اسم المنتج",name],["سعر الشراء للفرد",cost],["سعر البيع للفرد",price]])await fillLabel(label,value);
+    await click(".product-form .p2-expand");
+    await fillLabel("رصيد بداية الأفراد",quantity);
     await click(".product-form-actions button.primary");
     let created;
     await until(async()=>{created=await database.collection("products").findOne({name});return created&&await evaluate('!window.__payrollBusy&&!document.querySelector(".product-form")')},"product created through form");
@@ -43,7 +45,7 @@ export async function runOpeningClearanceScenarios({ cdp, origin, database, scre
     await until(()=>evaluate(`Boolean(document.getElementById(${JSON.stringify("product-result-"+fixture.id)}))`),"sale product search");
     await evaluate(`document.getElementById(${JSON.stringify("product-result-"+fixture.id)}).click()`);
     await until(()=>evaluate('Boolean(document.querySelector(".pos-workspace .invoice-line-total-input"))'),"sale row");
-    await fill(".pos-workspace .invoice-table tbody tr td:nth-child(2) input",quantity);await fill(".pos-workspace .compact-payment select",cash.id);
+    await fill(".pos-workspace .invoice-table tbody tr td:nth-child(2) input",quantity);await fill(".pos-workspace .workspace-checkout .payment-account-select",cash.id);
     await click(".pos-workspace .checkout-footer button.primary.wide");
     let document;
     await until(async()=>{document=(await database.collection("documents").find({kind:"sale",status:"posted"}).toArray()).find(row=>row.lines.some(line=>line.productId===fixture.id));return document&&await evaluate('!window.__payrollBusy&&!document.querySelector(".pos-workspace .invoice-line-total-input")')},"native sale committed");

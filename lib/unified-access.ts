@@ -1,8 +1,10 @@
 import { createHash,createHmac,randomUUID } from "node:crypto";
 import { hostname, release } from "node:os";
-import type { SqliteDatabase } from "./sqlite.ts";
+import { transferState,type SqliteDatabase } from "./sqlite.ts";
 import { getDeviceId, getLicenseStatus, installLicense, LicenseError, MAX_LICENSE_BYTES, readInstalledLicense } from "./license.ts";
 import { deliverBatch,disconnectMirror,linkMirror,mirrorBinding,remaining,type Binding } from "./mirror-outbox.ts";
+
+import { freezeSnapshot,frozenProducts,InventoryError,markCloud,sendInventory } from "./v7-transfer.ts";
 
 const platform="windows";
 type Data=Record<string,unknown>;
@@ -40,17 +42,18 @@ async function remote(cfg:Config,path:string,body:Data){
 }
 export async function deviceInfo(db:SqliteDatabase,manager:boolean){
   const config=serviceConfig();
-  const binding=manager?mirrorBinding(db):null;
-  return {online:!!config,manager,setup:manager&&!await readInstalledLicense()&&!await db.collection("users").countDocuments(),
-    ...(manager&&binding?{shopName:binding.shopName,pending:remaining(db)}:{})};
+  const transfer=transferState(db.native),binding=manager||transfer?mirrorBinding(db):null;
+  return {online:!!config,transfer,manager,setup:manager&&!await readInstalledLicense()&&!await db.collection("users").countDocuments(),
+    ...((manager||transfer)&&binding?{shopName:binding.shopName,pending:remaining(db)}:{})};
 }
-export async function enroll(cfg:Config,body:Data,manager:boolean){
+export async function enroll(cfg:Config,body:Data,manager:boolean,required?:Binding){
   if(typeof body.username!=="string"||!body.username.trim()||typeof body.password!=="string"||!body.password)return fail("credentials");
   const deviceId=await getDeviceId(),deviceName=(hostname()+" · Windows "+release()).slice(0,180);
   const {status,result}=await remote(cfg,"/v7/device/login",{username:body.username.trim(),password:body.password,deviceId,deviceName,
     version:process.env.ALKARNA_BUILD_NUMBER??"v7"});
   if(status===202&&result?.status==="pending")return Response.json({status:"pending",deviceId},{status:202});
   if(status!==200||result?.status!=="approved")return fail(status===403?"denied":status===401?"credentials":"unavailable",status===403?403:401);
+  if(required&&(result.mode!=="cloud"||required.deviceId!==deviceId||required.keyHash!==cfg.keyHash||required.origin!==cfg.origin||required.shopId!==result.shopId))return fail("denied",403);
   if(result.mode==="cloud"&&typeof result.ticket==="string"&&result.ticket)
     return Response.json({status:"cloud",url:cfg.origin+"/v7/pos#ticket="+encodeURIComponent(result.ticket)});
   if(result.mode!=="mirror"||typeof result.shopId!=="string"||!result.shopId||typeof result.shopName!=="string")return fail("unavailable",502);
@@ -82,27 +85,55 @@ export async function confirmMirror(cfg:Config,db:SqliteDatabase,token:string){
   return Response.json({status:"mirror"});
 }
 let syncing=false;
-async function upload(cfg:Config,db:SqliteDatabase,binding:Binding){
-  const status=await getLicenseStatus();
-  if(!status.valid||binding.deviceId!==status.license.deviceId||binding.storeId!==status.license.storeId||
-    binding.origin!==cfg.origin||binding.keyHash!==cfg.keyHash)return fail("linked",409);
-  if(!remaining(db))return Response.json({pending:0});
-  const pending=await deliverBatch(db,binding,async events=>{
-    const {status,result}=await remote(cfg,"/v7/sync",{shopId:binding.shopId,deviceId:binding.deviceId,events});
-    if(status!==200||!Array.isArray(result.accepted))throw Error("Sync rejected");
-    return result.accepted;
-  });
-  return Response.json({pending});
+async function upload(cfg:Config,db:SqliteDatabase,binding:Binding,confirm:boolean){
+  const transfer=transferState(db.native);
+  if(binding.origin!==cfg.origin||binding.keyHash!==cfg.keyHash)return fail("linked",409);
+  if(transfer==="cloud")return Response.json({transfer});
+  const identity={shopId:binding.shopId,deviceId:binding.deviceId};
+  if(!transfer){
+    const status=await getLicenseStatus();
+    if(!status.valid||binding.deviceId!==status.license.deviceId||binding.storeId!==status.license.storeId)return fail("license",402);
+    if(remaining(db)){
+      const pending=await deliverBatch(db,binding,async events=>{
+        const {status,result}=await remote(cfg,"/v7/sync",{...identity,events});
+        if(status!==200||!Array.isArray(result.accepted))throw Error("Sync rejected");
+        return result.accepted;
+      });
+      if(pending)return Response.json({pending});
+    }
+    await sendInventory(db,binding,async products=>{
+      const r=await remote(cfg,"/v7/device/inventory",{...identity,products});
+      if(r.status!==200||r.result.ok!==true)throw Error("Inventory rejected");
+    });
+  }else if(binding.deviceId!==await getDeviceId())return fail("denied",403);
+
+  const reply=await remote(cfg,"/v7/device/status",identity);
+  if(reply.status!==200)return fail("unavailable",reply.status);
+  const {mode,requested}=reply.result;
+  if(mode==="mirror"){
+    if(requested!==true||(!transfer&&!confirm))return Response.json({pending:remaining(db),requested:requested===true,transfer});
+    if(!transfer&&!await freezeSnapshot(db,binding))return Response.json({pending:remaining(db),requested:true});
+    const response=await remote(cfg,"/v7/device/promote",{...identity,products:frozenProducts(db,binding)});
+    if(response.status!==200||response.result.mode!=="cloud")return Response.json({transfer:"frozen",error:"retry"},{status:503});
+  }else if(mode!=="cloud"||!transfer){
+    return fail("denied",403);
+  }
+  await markCloud(db,binding);
+  return Response.json({transfer:"cloud"});
 }
-export async function pumpMirror(cfg:Config,db:SqliteDatabase){
+export async function pumpMirror(cfg:Config,db:SqliteDatabase,confirm=false){
   const binding=mirrorBinding(db);
   if(!binding)return Response.json({disconnected:true});
   if(syncing)return Response.json({busy:true},{status:202});
   syncing=true;
-  try{return await upload(cfg,db,binding)}finally{syncing=false}
+  try{return await upload(cfg,db,binding,confirm)}
+  catch(error){
+    if(transferState(db.native))return Response.json({transfer:transferState(db.native),error:"retry"},{status:503});
+    return fail(error instanceof InventoryError?"inventory":"unavailable",503);
+  }finally{syncing=false}
 }
 export async function unlink(db:SqliteDatabase){
-  if(syncing)return fail("retry",409);
+  if(syncing||transferState(db.native))return fail("retry",409);
   await db.transaction(async()=>disconnectMirror(db));
   return Response.json({status:"disconnected"});
 }

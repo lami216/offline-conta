@@ -73,6 +73,19 @@ export function remaining(db:SqliteDatabase){
   if(!ready(db))return 0;
   return (db.native.prepare("SELECT count(*) AS n FROM v7_outbox").get() as {n:number}).n;
 }
+export function trackInventory(db:SqliteDatabase){
+  if(db.native.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v7_inventory'").get())return;
+  db.native.exec(`
+    CREATE TABLE v7_inventory(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,sent INTEGER NOT NULL);
+    INSERT INTO v7_inventory VALUES(1,1,0);
+    CREATE TRIGGER v7_inventory_relink AFTER INSERT ON v7_binding
+      BEGIN UPDATE v7_inventory SET revision=revision+1; END;
+  `);
+  for(const table of ["products","product_categories"])for(const action of ["INSERT","UPDATE","DELETE"]){
+    db.native.exec(`CREATE TRIGGER v7_dirty_${table}_${action} AFTER ${action} ON ${table}
+      BEGIN UPDATE v7_inventory SET revision=revision+1; END;`);
+  }
+}
 // These device-local tables are deliberately outside business backup/restore.
 // Attach and enqueue atomically, including offline activity committed after enrollment.
 export async function linkMirror(db:SqliteDatabase,binding:Binding){
@@ -88,6 +101,7 @@ export async function linkMirror(db:SqliteDatabase,binding:Binding){
         WHEN EXISTS(SELECT 1 FROM v7_binding) AND json_extract(OLD.data_json,'$.action')='activity.operation'
         BEGIN DELETE FROM v7_binding; DELETE FROM v7_outbox; END;
     `);
+    trackInventory(db);
     const active=mirrorBinding(db);
     if(active){
       if(active.shopId!==binding.shopId||active.origin!==binding.origin||active.deviceId!==binding.deviceId||

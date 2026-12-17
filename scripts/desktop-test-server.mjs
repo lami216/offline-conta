@@ -35,7 +35,8 @@ async function packagedRuntime() {
   }
   const relocatedTree = join(relocatedPackageDirectory, preferred[0].name);
   await cp(tree, relocatedTree, {recursive: true, dereference: true});
-  const executable = (await readdir(relocatedTree)).find((file) => file === 'الكرنه.exe');
+  const trial=process.env.GITHUB_REF==='refs/heads/feat/conta-unified-v7-20261217'||process.env.CONTA_BUILD_V7_TRIAL==='1';
+  const executable = (await readdir(relocatedTree)).find((file) => file === (trial?'Conta-V7-Trial.exe':'الكرنه.exe'));
   if (!executable) throw new Error(`Packaged Electron executable missing from ${relocatedTree}`);
   const shellProbe = spawnSync(join(relocatedTree, executable), ['-e', `
     const path = require('node:path');
@@ -45,7 +46,9 @@ async function packagedRuntime() {
     }
     const fs=require('node:fs'), os=require('node:os');
     const shellRoot=process.argv[1];
-    const shellVersion=require(path.join(shellRoot,'package.json')).version;
+    const shellPackage=require(path.join(shellRoot,'package.json'));
+    const shellVersion=shellPackage.version;
+    if (${trial} && (shellPackage.name!=='conta-v7-trial'||shellPackage.contaProfile!=='trial7'))throw Error('Missing isolated trial identity');
     if(shellVersion!==process.argv[2])throw Error('Packaged version does not match source package');
     console.log('PACKAGED version: '+shellVersion);
     const {createIsolatedBackupWriter}=require(path.join(shellRoot,'desktop','backup-writer.cjs'));

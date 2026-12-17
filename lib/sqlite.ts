@@ -220,7 +220,24 @@ export function repairLegacyPartyIds(db: SqliteDatabase) {
   `).run();
 }
 
-export function initializeDatabase(){if(database&&connection?.open)return database;const file=databasePath();mkdirSync(dirname(file),{recursive:true});connection=new Database(file);connection.pragma("foreign_keys = ON");connection.pragma("journal_mode = WAL");connection.pragma("synchronous = FULL");connection.pragma("busy_timeout = 5000");try{ensureDatabaseSchema(connection);const ready=new SqliteDatabase(connection);const cursor=activityAuditCursor(ready);connection.exec("BEGIN IMMEDIATE");try{repairLegacyPartyIds(ready);recoverHistoricalStockData(ready,{context:"startup"});recoverHistoricalSaleCosts(ready,{context:"startup"});systemActivityAfter(ready,cursor);connection.exec("COMMIT")}catch(error){if(connection.inTransaction)connection.exec("ROLLBACK");throw error}database=ready;return database}catch(error){if(connection.open)connection.close();connection=undefined;database=undefined;throw error}}
+// Once transferred, keep the local accounting tables immutable, even across
+// restarts. Skip recovery routines which would write historical adjustments.
+export function transferState(db:Database.Database):"frozen"|"cloud"|null{
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v7_transfer'").get())return null;
+  const row=db.prepare("SELECT state FROM v7_transfer WHERE id=1").get() as {state:string}|undefined;
+  return row?.state==="cloud"?"cloud":"frozen";
+}
+export function freezeForTransfer(db:Database.Database,payload:string){
+  if(!db.inTransaction)throw Error("Atomic transfer required");
+  db.exec("CREATE TABLE v7_transfer(id INTEGER PRIMARY KEY CHECK(id=1),state TEXT NOT NULL,payload TEXT)");
+  db.prepare("INSERT INTO v7_transfer VALUES(1,'frozen',?)").run(payload);
+  const tables=[...Object.values(tableNames),"product_stocks","document_lines","v7_binding","v7_outbox","v7_inventory"];
+  for(const table of tables)for(const action of ["INSERT","UPDATE","DELETE"]){
+    db.exec(`CREATE TRIGGER v7_lock_${table}_${action} BEFORE ${action} ON ${table}
+      BEGIN SELECT RAISE(ABORT,'V7 store is now online only'); END;`);
+  }
+}
+export function initializeDatabase(){if(database&&connection?.open)return database;const file=databasePath();mkdirSync(dirname(file),{recursive:true});connection=new Database(file);connection.pragma("foreign_keys = ON");connection.pragma("journal_mode = WAL");connection.pragma("synchronous = FULL");connection.pragma("busy_timeout = 5000");try{if(transferState(connection)){database=new SqliteDatabase(connection);return database}ensureDatabaseSchema(connection);const ready=new SqliteDatabase(connection);const cursor=activityAuditCursor(ready);connection.exec("BEGIN IMMEDIATE");try{repairLegacyPartyIds(ready);recoverHistoricalStockData(ready,{context:"startup"});recoverHistoricalSaleCosts(ready,{context:"startup"});systemActivityAfter(ready,cursor);connection.exec("COMMIT")}catch(error){if(connection.inTransaction)connection.exec("ROLLBACK");throw error}database=ready;return database}catch(error){if(connection.open)connection.close();connection=undefined;database=undefined;throw error}}
 export function getDatabase(){return initializeDatabase()}
 export function closeDatabase(){connection?.close();connection=undefined;database=undefined}
 export function ensureDatabaseSchema(input:Database.Database|SqliteDatabase){const db=input instanceof SqliteDatabase?input.native:input;db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL);`);let version=(db.prepare("SELECT max(version) version FROM schema_migrations").get() as any).version??0;if(version<1){db.transaction(()=>{for(const table of Object.values(tableNames))db.exec(`CREATE TABLE ${table}(record_key TEXT PRIMARY KEY,data_json TEXT NOT NULL)`);db.exec(`CREATE TABLE product_stocks(product_id TEXT NOT NULL,warehouse_id TEXT NOT NULL,quantity REAL NOT NULL,PRIMARY KEY(product_id,warehouse_id));CREATE TABLE document_lines(id TEXT PRIMARY KEY,document_id TEXT NOT NULL,product_id TEXT,quantity REAL,unit_price INTEGER,line_total INTEGER);CREATE UNIQUE INDEX products_barcode_nonempty ON products(json_extract(data_json,'$.barcode')) WHERE json_extract(data_json,'$.barcode') IS NOT NULL AND json_extract(data_json,'$.barcode')<>'';`);db.prepare("INSERT INTO schema_migrations VALUES(1,?)").run(new Date().toISOString())})();seed(db);version=1}if(version<2){const indexes=[

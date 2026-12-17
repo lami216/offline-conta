@@ -1,5 +1,6 @@
 import { getPrincipalFromRequest,validSameOrigin } from "../../../lib/auth.ts";
-import { getDatabase } from "../../../lib/sqlite.ts";
+import { mirrorBinding } from "../../../lib/mirror-outbox.ts";
+import { getDatabase, transferState } from "../../../lib/sqlite.ts";
 import { confirmMirror, deviceInfo, enroll, pumpMirror, serviceConfig, unlink } from "../../../lib/unified-access.ts";
 
 export const runtime="nodejs";
@@ -15,6 +16,18 @@ export async function POST(request:Request){
     const principal=await getPrincipalFromRequest(request);
     const manager=principal?.principalType==="owner"||principal?.principalType==="local";
     if(body.action==="info")return Response.json(await deviceInfo(db,manager),{headers:{"cache-control":"no-store"}});
+    const transfer=transferState(db.native);
+    if(transfer){
+      const cfg=serviceConfig(),binding=mirrorBinding(db);
+      if(!cfg||!binding)return fail("unavailable",503);
+      if(body.action==="sync")return await pumpMirror(cfg,db);
+      if(body.action==="login"&&transfer==="cloud")return await enroll(cfg,body,false,binding);
+      return fail("denied",403);
+    }
+    if(body.action==="promote"){
+      const cfg=serviceConfig();
+      return cfg&&manager&&body.confirm==="cloud-only"?await pumpMirror(cfg,db,true):fail("denied",403);
+    }
     if(body.action==="unlink")return manager?await unlink(db):fail("owner",403);
     const cfg=serviceConfig();
     if(!cfg)return fail("unavailable",503);

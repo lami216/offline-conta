@@ -3,8 +3,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n/provider";
 import { translateApiError } from "../i18n/api-errors";
 
-type DeviceInfo={online:boolean;setup:boolean;manager:boolean;shopName?:string;pending?:number};
-type Reply={status?:string;error?:string;token?:string;url?:string;shopId?:string;deviceId?:string;disconnected?:boolean}&Partial<DeviceInfo>;
+type DeviceInfo={online:boolean;transfer?:'cloud'|'frozen';setup:boolean;manager:boolean;shopName?:string;pending?:number};
+type Reply={requested?:boolean;busy?:boolean;status?:string;error?:string;token?:string;url?:string;shopId?:string;deviceId?:string;disconnected?:boolean}&Partial<DeviceInfo>;
 async function request(action:string,options:Record<string,string>={}):Promise<Reply>{
   try{
     const response=await fetch("/api/unified",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify({action,...options})});
@@ -16,7 +16,7 @@ export function useAccess(enabled:boolean){
   useEffect(()=>{
     if(!enabled)return;
     let stop=false;
-    void request("info").then(r=>{if(!stop)setInfo({online:!!r.online,manager:!!r.manager,setup:!!r.setup,shopName:r.shopName,pending:r.pending})});
+    void request("info").then(r=>{if(!stop)setInfo({online:!!r.online,manager:!!r.manager,setup:!!r.setup,shopName:r.shopName,pending:r.pending,transfer:r.transfer})});
     return ()=>{stop=true};
   },[enabled]);
   return info;
@@ -27,6 +27,7 @@ function useLabels(){
 }
 function failure(t:ReturnType<typeof useLabels>,code:string){
   switch(code){
+    case "inventory":return t("راجع بيانات المنتجات والأرصدة. يتطلب التحويل رصيدًا غير سالب لكل منتج وكمية بدقة ست خانات عشرية كحد أقصى.","Vérifiez les produits et les stocks. La migration exige des stocks positifs ou nuls à six décimales au plus.");
     case "denied":return t("لم تتم الموافقة على هذا الجهاز.","Cet appareil n’est pas autorisé.");
     case "credentials":return t("تحقق من اسم المستخدم وكلمة المرور.","Vérifiez vos identifiants.");
     case "owner":return t("ادخل بحساب المالك المحلي واربط الجهاز من إعدادات الترخيص.","Connectez-vous comme propriétaire local puis ouvrez les réglages de licence.");
@@ -115,7 +116,25 @@ export function OfflinePanel({back}:{back:()=>void}){
     <button type="button" className="soft" disabled={busy} onClick={back}>{t("العودة لتسجيل الدخول","Retour à la connexion")}</button>
   </>;
 }
+export function WaitingForCloud(){
+  const t=useLabels();
+  useEffect(()=>{
+    let stopped=false,timer:number|undefined;
+    async function resume(){
+      const reply=await request("sync");
+      if(stopped)return;
+      if(reply.transfer==="cloud")window.location.replace("/login");
+      else timer=window.setTimeout(resume,5000);
+    }
+    void resume();
+    return ()=>{stopped=true;window.clearTimeout(timer)};
+  },[]);
+  return <p role="status">{t("توقف التسجيل المحلي. نتحقق من إتمام التحويل إلى تعدد الأجهزة. أبقِ الاتصال بالإنترنت متاحًا.","Saisie locale suspendue. Vérification du transfert en ligne. Restez connecté.")}</p>;
+}
 export function MirrorSync(){
+  const t=useLabels();
+  const [notice,setNotice]=useState<Reply>({});
+  const [busy,setBusy]=useState(false);
   useEffect(()=>{
     let closed=false,timer:number|undefined,running=false;
     const pump=async()=>{
@@ -124,13 +143,34 @@ export function MirrorSync(){
       window.clearTimeout(timer);
       const result=await request("sync");
       running=false;
-      if(!closed&&!result.disconnected)timer=window.setTimeout(pump,result.pending?1500:30000);
+      if(closed||result.disconnected)return;
+      if(result.transfer){window.location.replace("/login");return}
+      if(result.requested){
+        const info=await request("info");
+        if(info.manager&&!closed)setNotice(result);
+      }else if(result.error==="inventory")setNotice(result);
+      else if(!result.error&&!result.busy)setNotice({});
+      if(!closed)timer=window.setTimeout(pump,result.pending?1500:result.error?15000:5000);
     };
     window.addEventListener("online",pump);
     void pump();
     return ()=>{closed=true;window.clearTimeout(timer);window.removeEventListener("online",pump)};
   },[]);
-  return null;
+  if(!notice.requested&&!notice.error)return null;
+  async function confirm(){
+    if(!window.confirm(t("سيُجمع مخزون المخازن في رصيد واحد لكل منتج. تبقى الفواتير السابقة في التقارير. بعد التحويل يتوقف التسجيل المحلي نهائيًا ويصبح الإنترنت مطلوبًا. هل تؤكد؟","Les stocks des dépôts seront regroupés par produit. Les anciennes factures resteront dans les rapports. La saisie locale sera définitivement désactivée. Confirmer ?")))return;
+    setBusy(true);
+    const r=await request("promote",{confirm:"cloud-only"});
+    setBusy(false);
+    if(r.transfer){window.location.replace("/login");return}
+    setNotice({requested:true,error:r.error||"retry"});
+  }
+  return <aside className="license-section" role="status" style={{position:"fixed",insetInlineEnd:18,bottom:18,zIndex:2000,width:380,padding:16,border:"1px solid #bed2cf",background:"white",borderRadius:12,boxShadow:"0 4px 22px #0002"}}>
+    {notice.requested&&<><strong>{t("طلب التحويل إلى تعدد الأجهزة","Demande de passage en ligne")}</strong>
+      <p>{t("أكمل الفواتير المفتوحة قبل التأكيد. ستسجّل الدخول مجددًا بحساب المتجر.","Terminez vos factures avant de confirmer. Reconnectez-vous avec le compte du magasin.")}</p>
+      <button type="button" className="primary" disabled={busy||!!notice.pending} onClick={()=>void confirm()}>{t("مراجعة التحويل","Vérifier le transfert")}</button></>}
+    {notice.error&&<p role="alert">{failure(t,notice.error)}</p>}
+  </aside>;
 }
 export function ManagerConnection(){
   const info=useAccess(windowAvailable()),remote=useRemoteLogin(),t=useLabels();

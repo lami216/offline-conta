@@ -10,7 +10,6 @@
   scrollbar-width:thin;scrollbar-color:#9cadb2 var(--board);color-scheme:light;
   isolation:isolate;
 }
-.ak-dashboard.ak-wide{position:fixed;inset:0;z-index:1200;width:100vw;height:100dvh;max-width:none}
 .ak-dashboard *{box-sizing:border-box}
 .ak-dashboard :is(h2,h3,small,b,strong,bdi,span){color:inherit;margin:0;padding:0;line-height:1.3}
 .ak-dashboard h2,.ak-dashboard h3{font-family:inherit;font-weight:600;letter-spacing:normal;line-height:1.35}
@@ -35,6 +34,9 @@
 .ak-heading>div{min-width:0}
 .ak-heading h3 small{font:inherit;color:var(--quiet)}
 .ak-controls,.ak-nav{justify-content:flex-start;gap:4px}
+.ak-year-title{display:flex;align-items:center;gap:6px}
+.ak-year-title h2{white-space:nowrap}
+.ak-year-title .ak-nav{gap:0}
 .ak-dashboard .ak-icon{width:27px;height:27px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
 .ak-dashboard .ak-icon svg{width:18px;height:18px;stroke-width:1.8}
 .ak-dashboard .ak-now{padding:4px 7px;font-size:12px}
@@ -71,13 +73,17 @@
 .ak-dashboard .ak-column[aria-pressed=true]{outline:2px solid var(--navy);outline-offset:1px;background:var(--tint)}
 .ak-dashboard .ak-column:not(:disabled):hover{background-color:#0d706510}
 .ak-dashboard .ak-column:hover .ak-block{filter:brightness(.91)}
-.ak-trend .ak-column .ak-block{left:0;right:0;border-radius:0}
+.ak-trend:not(.ak-monthly) .ak-column .ak-block{left:0;right:0;border-radius:0}
+.ak-monthly .ak-column .ak-block{left:2px;right:2px}
 .ak-column .ak-block{position:absolute;left:1px;right:1px;max-width:none;pointer-events:none;border-radius:3px 3px 0 0}
 .ak-dashboard .ak-column strong{position:absolute;transform:translate(-50%,-105%);left:50%;font-size:clamp(10px,.84vw,16px);white-space:nowrap;font-weight:700;pointer-events:none;letter-spacing:0;color:var(--navy)}
 .ak-dashboard .ak-column strong.inside{color:#fff;transform:translate(-50%,1px)}
 .ak-column .ak-xlabel{position:absolute;top:calc(100% + 6px);left:50%;transform:translateX(-50%);max-width:none;display:flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;font-size:clamp(10px,.85vw,15px);color:var(--quiet)}
 .ak-year .ak-column .ak-xlabel{top:calc(100% + 21px);color:var(--text)}
-.ak-year .ak-column[aria-pressed=true] .ak-xlabel{color:var(--accent);font-weight:750}
+.ak-monthly .ak-column .ak-xlabel{color:var(--text);top:calc(100% + 9px);font-size:clamp(10px,.85vw,14px)}
+.ak-monthly .ak-xlabel i{width:6px;height:12px}
+.ak-multiyear .ak-xlabel small{position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:10px}
+.ak-chart .ak-column[aria-pressed=true] .ak-xlabel{color:var(--accent);font-weight:750}
 .ak-xlabel i{display:inline-block;width:8px;height:14px}
 .ak-dashboard .ak-axistitle{position:absolute;top:calc(100% + 3px);left:50%;transform:translateX(-50%);font-size:10px;color:var(--quiet)}
 .ak-tooltip{position:absolute;top:0;transform:translate(-50%,-15%);display:flex;gap:8px;background:var(--navy);border:1px solid var(--navy);padding:5px 9px;border-radius:3px;color:white;white-space:nowrap;pointer-events:none;z-index:3;box-shadow:0 2px 6px #0004}
@@ -131,7 +137,10 @@
 .ak-dashboard .ak-metrics button[aria-pressed=true]{background:var(--tint);box-shadow:inset 0 -2px var(--accent)}
 .ak-metrics span,.ak-foot{color:var(--quiet)}
 .ak-metrics bdi{font-size:clamp(14px,1.17vw,23px);font-weight:700;overflow-wrap:anywhere}
-.ak-details .ak-chart{flex:none;height:clamp(126px,21vh,275px);margin-right:16px}
+.ak-trend-scroll{min-width:0;overflow-x:auto;scrollbar-width:thin}
+.ak-details .ak-chart{height:clamp(126px,21vh,275px);margin:18px 16px 24px 0}
+.ak-details .ak-monthly{margin-bottom:31px}
+.ak-details .ak-multiyear{margin-bottom:44px}
 .ak-foot{flex-wrap:wrap;padding:6px 0 0;border-top:1px solid var(--rule);font-size:12px}
 .ak-foot bdi{padding-inline:5px;color:var(--text);font-weight:650}
 .ak-dashboard .ak-modal{position:fixed;inset:0;max-height:94dvh;max-width:min(710px,96vw);width:100%;margin:auto;padding:0;border:1px solid var(--rule);background:var(--tile);color:var(--text);border-radius:4px;box-shadow:0 12px 70px #0008;overflow:auto}
@@ -191,7 +200,7 @@
  .ak-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media(max-width:760px){
- .ak-dashboard:not(.ak-wide){height:auto;overflow:visible}
+ .ak-dashboard{height:auto;overflow:visible}
  .ak-dashboard .ak-period,.ak-dashboard .ak-calendar,.ak-annual .ak-heading{flex-wrap:wrap}
  .ak-dashboard .ak-annual{height:255px;overflow-x:auto}
  .ak-dashboard .ak-annual .ak-year{min-width:665px}
@@ -200,9 +209,8 @@
  .ak-total-footer{flex-direction:row}
  .ak-dashboard .ak-modal form{grid-template-columns:1fr}
  .ak-dashboard .ak-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
- .ak-trend .ak-column:nth-of-type(even) .ak-xlabel{display:none}
- .ak-dashboard .ak-details{overflow:auto}
- .ak-dashboard .ak-details .ak-chart{min-width:450px}
+ .ak-trend:not(.ak-monthly) .ak-column:nth-of-type(even) .ak-xlabel{display:none}
+ .ak-dashboard .ak-details .ak-chart:not(.ak-monthly){min-width:450px}
  .ak-dashboard .ak-year-total{container-type:normal}
  .ak-key button{gap:3px}
  .ak-picks,.ak-months{grid-template-columns:repeat(3,minmax(0,1fr))}

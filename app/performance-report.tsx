@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight, ChevronDown, RefreshCw, Maximize2, Minimize2, X, Search } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CalendarDays, ChevronLeft, ChevronRight, ChevronDown, X, Search } from "lucide-react";
 import { useI18n } from "./i18n/provider";
 import { accountingNumber as num, money, type BootstrapData } from "./domain";
 import { localShopDay } from "../lib/invoice-dates.ts";
@@ -32,9 +32,36 @@ function useText(){
   return {t,l,months,dir};
 }
 
-function Chart({values,names,onSelect,selected,unit,valuesOn=true,kind}:{values:number[];names:string[];onSelect?:(i:number)=>void;selected?:number;unit:Metric;valuesOn?:boolean;kind:"year"|"hour"|"trend"}){
+type ChartProps={
+  values:number[];names:string[];onSelect?:(i:number)=>void;selected?:number;
+  unit:Metric;valuesOn?:boolean;kind:"year"|"hour"|"trend";monthKeys?:string[];
+};
+// A long date range can scroll independently of the report. Keep the full value visible.
+function TrendTip({at,name,value}:{at:number;name:string;value:string}){
+  const ref=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    const tip=ref.current,plot=tip?.parentElement,viewport=plot?.closest(".ak-trend-scroll");
+    if(!tip||!plot||!viewport)return;
+    const position=()=>{
+      const left=viewport.getBoundingClientRect().left-plot.getBoundingClientRect().left;
+      const margin=tip.offsetWidth/2+4;
+      tip.style.left=Math.max(left+margin,Math.min(left+viewport.clientWidth-margin,at*plot.clientWidth))+"px";
+    };
+    position();
+    const observer=new ResizeObserver(position);
+    observer.observe(viewport);
+    observer.observe(tip);
+    viewport.addEventListener("scroll",position);
+    return ()=>{observer.disconnect();viewport.removeEventListener("scroll",position)};
+  },[at]);
+  return <div ref={ref} className="ak-tooltip" role="status"><span dir="auto">{name}</span><bdi dir="ltr">{value}</bdi></div>;
+}
+function Chart({values,names,onSelect,selected,unit,valuesOn=true,kind,monthKeys}:ChartProps){
   const {t}=useText();
   const [hover,setHover]=useState<number|null>(null);
+  const [pinned,pin]=useState<number|null>(null);
+  const showYears=monthKeys&&monthKeys[0]?.slice(0,4)!==monthKeys.at(-1)?.slice(0,4);
+  const title=(i:number)=>monthKeys?names[i]+" "+monthKeys[i].slice(0,4):names[i];
   const min=Math.min(0,...values),max=Math.max(0,...values);
   const scale=(max-min)/4||1;
   const magnitude=Math.pow(10,Math.floor(Math.log10(scale)));
@@ -42,26 +69,37 @@ function Chart({values,names,onSelect,selected,unit,valuesOn=true,kind}:{values:
   const lo=Math.floor(min/step)*step,hi=Math.max(lo+step,Math.ceil(max/step)*step);
   const y=(n:number)=>(hi-n)*100/(hi-lo);
   const ticks=Array.from({length:1+Math.round((hi-lo)/step)},(_,i)=>Number((lo+i*step).toPrecision(10)));
-  const bar=(i:number)=>kind==="year"?monthColors[i]:kind==="hour"&&values[i]===max?"var(--navy)":"var(--accent)";
+  const bar=(i:number)=>monthKeys?monthColors[yearMonth(monthKeys[i])-1]:kind==="year"?monthColors[i]:kind==="hour"&&values[i]===max?"var(--navy)":"var(--accent)";
   const sparse=kind!=="year"&&values.length>9;
   const interval=Math.ceil(values.length/(kind==="trend"?10:7));
-  const tip=hover!=null&&hover<values.length?hover:null;
-  return <div className={"ak-chart ak-"+kind} dir="ltr" onPointerLeave={()=>setHover(null)}>
+  const tip=hover!=null&&hover<values.length?hover:pinned;
+  return <div className={"ak-chart ak-"+kind+(monthKeys?" ak-monthly":"")+(showYears?" ak-multiyear":"")} dir="ltr"
+    style={monthKeys?{minWidth:monthKeys.length*65+54}:undefined} onPointerLeave={()=>setHover(null)}
+    onKeyDown={e=>{if(e.key==="Escape"){pin(null);setHover(null)}}}>
     <div className="ak-plot">
       {ticks.map(n=><div className={"ak-gridline"+(n===0?" zero":"")} key={n} style={{top:y(n)+"%"}}><span>{short(n)}</span></div>)}
       {values.map((v,i)=>{
-        const info=names[i]+" · "+fmt(v,unit);
+        const info=title(i)+" · "+fmt(v,unit);
         const percent=Math.abs(y(v)-y(0));
-        const isSelected=i===selected;
-        return <button type="button" className="ak-column" key={i} aria-label={info} aria-pressed={onSelect?isSelected:undefined}
+        const isSelected=i===(monthKeys?pinned:selected);
+        return <button type="button" className="ak-column" key={i} aria-label={info} aria-pressed={monthKeys||onSelect?isSelected:undefined}
           onPointerEnter={()=>setHover(i)} onFocus={()=>setHover(i)} onBlur={()=>setHover(null)}
-          onClick={()=>{if(onSelect)onSelect(i);else setHover(i)}}>
+          onClick={()=>{
+            if(monthKeys){pin(isSelected?null:i);setHover(null)}
+            else if(onSelect)onSelect(i);
+            else setHover(i);
+          }}>
           <span className="ak-block" style={{backgroundColor:bar(i),top:Math.min(y(v),y(0))+"%",height:percent+"%"}}/>
           {valuesOn&&!sparse&&<strong className={percent>23&&v>0?"inside":""} style={{top:Math.min(y(v),y(0))+"%"}}>{short(v)}</strong>}
-          {(!sparse||i%interval===0)&&<span className="ak-xlabel">{kind==="year"&&<i style={{background:bar(i)}}/>}{names[i]}</span>}
+          {(monthKeys||!sparse||i%interval===0)&&<span className="ak-xlabel">
+            {(kind==="year"||monthKeys)&&<i style={{background:bar(i)}}/>}{names[i]}
+            {showYears&&<small>{monthKeys[i].slice(0,4)}</small>}
+          </span>}
         </button>;
       })}
-      {tip!=null&&<div className="ak-tooltip" style={{left:Math.max(19,Math.min(81,(tip+.5)/values.length*100))+"%"}}><span>{names[tip]}</span><bdi dir="ltr">{fmt(values[tip],unit)}</bdi></div>}
+      {tip!=null&&(kind==="trend"?
+        <TrendTip at={(tip+.5)/values.length} name={title(tip)} value={fmt(values[tip],unit)}/>:
+        <div className="ak-tooltip" style={{left:Math.max(19,Math.min(81,(tip+.5)/values.length*100))+"%"}}><span>{names[tip]}</span><bdi dir="ltr">{fmt(values[tip],unit)}</bdi></div>)}
     </div>
     {kind==="year"&&<span className="ak-axistitle">{t("الشهر","Mois")}</span>}
   </div>;
@@ -254,7 +292,7 @@ function Customers({customers}:{customers:SalesGroup[]}){
 }
 
 function Details({report}:{report:Performance}){
-  const {l,t}=useText();
+  const {l,t,months}=useText();
   const [metric,select]=useState<Metric>("revenue");
   const totals=report.totals;
   const known=totals.costKnown;
@@ -268,7 +306,11 @@ function Details({report}:{report:Performance}){
         <span>{l[id]}</span><bdi>{id==="profit"&&!known?t("تكلفة غير مكتملة","Coût incomplet"):fmt(totals[id],id)}</bdi>
       </button>)}</div>
     {metric==="profit"&&!known?<div className="ak-empty">{t("تكلفة بعض المبيعات غير معروفة","Coût inconnu pour certaines ventes")}</div>:
-     <Chart kind="trend" values={report.series.map(r=>r[metric])} names={report.series.map(r=>r.key.split("-").reverse().slice(0,2).join("/"))} unit={metric}/>}
+     <div className="ak-trend-scroll" dir="ltr">
+       <Chart kind="trend" values={report.series.map(r=>r[metric])} unit={metric}
+         monthKeys={report.monthly?report.series.map(r=>r.key):undefined}
+         names={report.series.map(r=>report.monthly?months[yearMonth(r.key)-1]:r.key.split("-").reverse().slice(0,2).join("/"))}/>
+     </div>}
     <div className="ak-foot"><span>{t("خصومات الفواتير المسجّلة","Remises sur factures")} <bdi dir="ltr">{money(report.discounts)}</bdi></span>
       <span>{t("فواتير بخصم","Factures remisées")} <bdi>{report.discountedSales}</bdi></span>
       <span>{t("متوسط صافي البيع لكل فاتورة","Vente nette par facture")} <bdi dir="ltr">{totals.count?money(totals.revenue/totals.count):"—"}</bdi></span>
@@ -314,7 +356,7 @@ export default function PerformanceReport({data}:{data:BootstrapData}){
   const [year,setYear]=useState(current);
   const annual=calendarPeriod(year);
   const [period,setPeriod]=useState<Period>(annual);
-  const [valuesOn,showValues]=useState(true),[wide,expand]=useState(false),[revision,reload]=useState(0);
+  const [valuesOn,showValues]=useState(true),[revision,reload]=useState(0);
   const refresh=()=>reload(v=>v+1);
   const result=useReport(periodQuery(annual),data,revision);
   const custom=useReport(same(annual,period)?"":periodQuery(period),data,revision);
@@ -324,27 +366,22 @@ export default function PerformanceReport({data}:{data:BootstrapData}){
   const month=months.findIndex((_,i)=>same(period,calendarPeriod(year,i+1)));
   function applyPeriod(p:Period){setYear(+p.from.slice(0,4));setPeriod(p)}
   function jump(y:number){applyPeriod(calendarPeriod(y))}
-  useEffect(()=>{
-    if(!wide)return;
-    function down(e:KeyboardEvent){if(e.key==="Escape"&&!document.querySelector("dialog[open]"))expand(false)}
-    window.addEventListener("keydown",down);
-    return ()=>window.removeEventListener("keydown",down);
-  },[wide]);
-  return <div className={"ak-dashboard"+(wide?" ak-wide":"")} role="region" aria-label={t("ملخّص الأداء","Bilan des ventes")}>
+  return <div className="ak-dashboard" role="region" aria-label={t("ملخّص الأداء","Bilan des ventes")}>
     <div className="ak-yearline">
       <div className="ak-panel ak-annual">
         <div className="ak-heading">
-          <div><h2>{t("المبيعات الشهرية","Ventes mensuelles")} – <bdi>{year}</bdi></h2>
+          <div>
+            <div className="ak-year-title">
+              <h2>{t("المبيعات الشهرية","Ventes mensuelles")} – <bdi>{year}</bdi></h2>
+              <div className="ak-nav" dir="ltr">
+                <button type="button" className="ak-icon" aria-label={t("السنة السابقة","Année précédente")} disabled={year===1000} onClick={()=>jump(year-1)}><ChevronLeft/></button>
+                <button type="button" className="ak-icon" aria-label={t("السنة التالية","Année suivante")} disabled={year===9999} onClick={()=>jump(year+1)}><ChevronRight/></button>
+              </div>
+            </div>
             <small>{t("صافي المبيعات حسب الشهر","Ventes nettes par mois")} · {l.unit}</small></div>
           <div className="ak-controls">
             <button type="button" className="ak-now" onClick={()=>jump(current)}>{t("السنة الحالية","Année en cours")}</button>
-            <button type="button" className="ak-icon" aria-label={t("تحديث الأرقام","Actualiser")} title={t("تحديث الأرقام","Actualiser")} onClick={refresh}><RefreshCw/></button>
             <button type="button" className="ak-switch" aria-label={t("إظهار القيم","Afficher les valeurs")} title={t("إظهار القيم","Afficher les valeurs")} role="switch" aria-checked={valuesOn} onClick={()=>showValues(!valuesOn)}><i/></button>
-            <div className="ak-nav" dir="ltr">
-              <button className="ak-icon" aria-label={t("السنة السابقة","Année précédente")} disabled={year===1000} onClick={()=>jump(year-1)}><ChevronLeft/></button>
-              <button className="ak-icon" aria-label={t("السنة التالية","Année suivante")} disabled={year===9999} onClick={()=>jump(year+1)}><ChevronRight/></button>
-            </div>
-            <button type="button" className="ak-icon" aria-label={wide?t("تصغير","Réduire"):t("توسيع","Agrandir")} onClick={()=>expand(!wide)}>{wide?<Minimize2/>:<Maximize2/>}</button>
           </div>
         </div>
         {sales?<Chart values={sales.series.map(p=>p.revenue)} names={months} unit="revenue" kind="year" valuesOn={valuesOn} selected={month}

@@ -1,8 +1,9 @@
 import { createHash, createHmac, timingSafeEqual, webcrypto } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { V7_TRIAL_PUBLIC_KEY } from "./v7-trial-key.ts";
 import { log } from "./log.ts";
 import { LICENSE_ALGORITHM, LICENSE_KEY_ID, LICENSE_V2_KEY_ID, PUBLIC_LICENSE_KEYS } from "./license-public-key.ts";
 
@@ -35,7 +36,24 @@ export function parseLicenseFile(content:string|Uint8Array){if((typeof content==
 async function verifySignature(doc:LicenseDocument,canonical:string,keys:Record<string,JsonWebKey>){let valid=false;try{const key=await webcrypto.subtle.importKey("jwk",keys[doc.keyId],{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);valid=await webcrypto.subtle.verify({name:"ECDSA",hash:"SHA-256"},key,strictSignature(doc.signature),new TextEncoder().encode(canonical))}catch{}if(!valid)throw new LicenseError("تعذر التحقق من توقيع الترخيص")}
 async function verifyV1(doc:LicenseDocument,device:string,keys:Record<string,JsonWebKey>){const p=doc.payload as LicensePayloadV1;if(doc.keyId!==LICENSE_KEY_ID||!keys[doc.keyId]||!p||![p.licenseId,p.storeId,p.customerName,p.storeName,p.deviceId,p.edition,p.type,p.issuedAt].every(required)||typeof p.notes!=="string"||p.edition!=="desktop"||p.type!=="perpetual"||!validIso(p.issuedAt))throw new LicenseError("هذا الترخيص غير صالح");await verifySignature(doc,canonicalLicensePayload(p),keys);if(p.deviceId!==device)throw new LicenseError("هذا الترخيص مخصص لجهاز آخر");return doc}
 async function verifyV2(doc:LicenseDocument,device:string,keys:Record<string,JsonWebKey>){const p=doc.payload as LicensePayloadV2,fields=["licenseId","storeId","customerName","storeName","deviceId","edition","type","durationSeconds","activationMode","notes"],exactFields=p&&Object.keys(p).length===fields.length&&fields.every(field=>Object.hasOwn(p,field));const durationValid=p?.type==="perpetual"?p.durationSeconds===null:Number.isSafeInteger(p?.durationSeconds)&&Number(p.durationSeconds)>0;if(doc.keyId!==LICENSE_V2_KEY_ID||!keys[doc.keyId]||!p||!exactFields||![p.licenseId,p.storeId,p.customerName,p.storeName,p.deviceId].every(required)||typeof p.notes!=="string"||p.edition!=="desktop"||!(p.type==="perpetual"||p.type==="temporary")||!durationValid||p.activationMode!=="single-install")throw new LicenseError("هذا الترخيص غير صالح");await verifySignature(doc,canonicalLicensePayloadV2(p),keys);if(p.deviceId!==device)throw new LicenseError("هذا الترخيص مخصص لجهاز آخر");return doc}
-export async function verifyLicenseFile(content:string|Uint8Array,currentDeviceId?:string,keys?:Record<string,JsonWebKey>,_clock?:LicenseClock|(()=>number),_persist=true){void _persist;const device=currentDeviceId??await getDeviceId(),doc=parseLicenseFile(content),all=keys??PUBLIC_LICENSE_KEYS as unknown as Record<string,JsonWebKey>;if(doc.schema!=="alkarna-license"||doc.algorithm!==LICENSE_ALGORITHM||!all[doc.keyId])throw new LicenseError("ملف الترخيص غير مدعوم");if(doc.version===1)return verifyV1(doc,device,all);if(doc.version===2)return verifyV2(doc,device,all);throw new LicenseError("ملف الترخيص غير مدعوم")}
+async function verifyTrialLicense(doc:LicenseDocument,device:string){
+  const root=process.env.ALKARNA_USER_DATA??"";
+  const p=doc.payload as LicensePayloadV2;
+  // This key has no authority in ordinary profiles or for permanent licences.
+  if(process.env.ALKARNA_DESKTOP!=="1"||process.env.ALKARNA_V7_TRIAL!=="1"||
+     basename(root)!=="Conta-V7-Trial"||
+     resolve(process.env.ALKARNA_DATABASE_PATH??"")!==resolve(root,"data","alkarna.sqlite")||
+     resolve(getLicenseStatePath())!==resolve(root,"config","state-v2.json")||
+     doc.schema!=="alkarna-license"||doc.algorithm!==LICENSE_ALGORITHM||
+     doc.version!==2||p?.type!=="temporary"||!Number.isSafeInteger(p.durationSeconds)||
+     Number(p.durationSeconds)<1||Number(p.durationSeconds)>30*86400)
+    throw new LicenseError("هذا الترخيص غير صالح");
+  // V2 signs only the canonical payload. Keep the original edition, device,
+  // single-install and exact-field checks, using solely the trial public key.
+  await verifyV2({...doc,keyId:LICENSE_V2_KEY_ID},device,{[LICENSE_V2_KEY_ID]:V7_TRIAL_PUBLIC_KEY});
+  return doc;
+}
+export async function verifyLicenseFile(content:string|Uint8Array,currentDeviceId?:string,keys?:Record<string,JsonWebKey>,_clock?:LicenseClock|(()=>number),_persist=true){void _persist;const device=currentDeviceId??await getDeviceId(),doc=parseLicenseFile(content),all=keys??PUBLIC_LICENSE_KEYS as unknown as Record<string,JsonWebKey>;if(doc.keyId==="alkarna-v7-trial")return verifyTrialLicense(doc,device);if(doc.schema!=="alkarna-license"||doc.algorithm!==LICENSE_ALGORITHM||!all[doc.keyId])throw new LicenseError("ملف الترخيص غير مدعوم");if(doc.version===1)return verifyV1(doc,device,all);if(doc.version===2)return verifyV2(doc,device,all);throw new LicenseError("ملف الترخيص غير مدعوم")}
 
 const emptyLedger=(device:string):Ledger=>({stateVersion:2,deviceId:device,consumedLicenseIds:[],activeLicense:null});
 const stateKey=(device:string)=>createHash("sha256").update(`PayZone|AlKarna|licensing-state-v2|${device}`).digest();

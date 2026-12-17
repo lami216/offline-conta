@@ -18,8 +18,8 @@ if(trial){
  app.setPath('sessionData',directory);
  app.setAppUserModelId('mr.alkarna.desktop.trial7');
  process.env.ALKARNA_LICENSE_STATE_PATH=join(directory,'config','state-v2.json');
- process.env.ALKARNA_V7_TRIAL='1';
 }
+process.env.ALKARNA_V7_TRIAL=trial?'1':'0';
 const lock=app.requestSingleInstanceLock();if(!lock)app.quit();
 app.on('second-instance',()=>{if(window){if(window.isMinimized())window.restore();window.focus()}});
 const freePort=()=>new Promise((resolve,reject)=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p))});s.on('error',reject)});

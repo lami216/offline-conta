@@ -30,12 +30,20 @@ function failure(t:ReturnType<typeof useLabels>,code:string){
     case "inventory":return t("راجع بيانات المنتجات والأرصدة. يتطلب التحويل رصيدًا غير سالب لكل منتج وكمية بدقة ست خانات عشرية كحد أقصى.","Vérifiez les produits et les stocks. La migration exige des stocks positifs ou nuls à six décimales au plus.");
     case "denied":return t("لم تتم الموافقة على هذا الجهاز.","Cet appareil n’est pas autorisé.");
     case "credentials":return t("تحقق من اسم المستخدم وكلمة المرور.","Vérifiez vos identifiants.");
+    case "limited":return t("محاولات كثيرة. انتظر دقيقة قبل المحاولة مجددًا.","Trop de tentatives. Réessayez dans une minute.");
     case "owner":return t("ادخل بحساب المالك المحلي واربط الجهاز من إعدادات الترخيص.","Connectez-vous comme propriétaire local puis ouvrez les réglages de licence.");
     case "linked":return t("افصل المتجر السابق قبل الربط.","Dissociez le magasin précédent.");
     case "license":return t("يلزم ترخيص صالح لهذا الجهاز للعمل المحلي.","Une licence valide est nécessaire pour le mode local.");
     case "retry":return t("أعد تسجيل الدخول لتأكيد الربط.","Reconnectez-vous pour confirmer.");
     default:return t("تعذّر الاتصال بالخدمة. حاول مجددًا.","Service indisponible. Réessayez.");
   }
+}
+export function StorePasswordHelp(){
+  const t=useLabels();
+  return <details style={{fontSize:12,lineHeight:1.65}}>
+    <summary style={{cursor:"pointer",fontWeight:700,color:"#145b47"}}>{t("نسيت كلمة مرور المتجر؟","Mot de passe du magasin oublié ?")}</summary>
+    <p style={{margin:"6px 0 0"}}>{t("اطلب من مسؤول ContaTools تغيير كلمة مرور الأجهزة من «المتاجر» ثم «إعدادات الدخول». سجّل بالحساب نفسه دون فصل الجهاز أو إعادة تفعيله.","Demandez au responsable de ContaTools de changer le mot de passe des appareils dans les paramètres de connexion du magasin. Reconnectez-vous au même compte sans dissocier ni réactiver l’appareil.")}</p>
+  </details>;
 }
 export function useRemoteLogin(){
   const t=useLabels();
@@ -189,6 +197,7 @@ export function ManagerConnection(){
   }}>{!remote.confirming&&<>
     <label>{t("اسم حساب المتجر","Compte du magasin")}<input required name="username" autoComplete="off"/></label>
     <label>{t("كلمة المرور","Mot de passe")}<input required type="password" name="password" autoComplete="off"/></label>
+    <StorePasswordHelp/>
     <button className="primary" disabled={busy}>{t("طلب اعتماد الجهاز","Demander l’approbation")}</button>
   </>}{remote.message}</form>;
   return <details className="license-section"><summary style={{cursor:"pointer"}}>{t("ربط المتجر بحساب المدير","Associer le magasin au responsable")}</summary>{panel}</details>;

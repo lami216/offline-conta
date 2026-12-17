@@ -3,18 +3,20 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "rea
 import { useRouter } from "next/navigation";
 import { useI18n } from "../i18n/provider";
 import { translateApiError } from "../i18n/api-errors";
-import { OfflinePanel, WaitingForCloud, useAccess, useRemoteLogin } from "./device-access";
+import { OfflinePanel, StorePasswordHelp, WaitingForCloud, useAccess, useRemoteLogin } from "./device-access";
 
 export function LoginForm({exitButton,deviceEntry=false}:{exitButton:ReactNode;deviceEntry?:boolean}) {
   const {t,locale}=useI18n();
   const access=useAccess(deviceEntry),remote=useRemoteLogin();
   const [online,setOnline]=useState<boolean>(),[offline,setOffline]=useState(false);
+  const loading=deviceEntry&&!access;
   const server=!!access?.transfer||!!access?.online&&(online??access.setup);
   const [username,setUsername]=useState(""),[password,setPassword]=useState(""),[error,setError]=useState(""),[submitting,setSubmitting]=useState(false);
   const usernameRef=useRef<HTMLInputElement>(null),passwordRef=useRef<HTMLInputElement>(null),router=useRouter();
   useEffect(()=>{if(!error)return;const timer=window.setTimeout(()=>setError(""),2800);return()=>window.clearTimeout(timer)},[error]);
   async function submit(event:FormEvent<HTMLFormElement>){
     event.preventDefault();
+    if(loading||submitting)return;
     if(!access?.transfer&&deviceEntry&&username==="0000"&&!password){setUsername("");setOffline(true);setError("");remote.clear();return}
     setSubmitting(true);setError("");
     try {
@@ -36,10 +38,11 @@ export function LoginForm({exitButton,deviceEntry=false}:{exitButton:ReactNode;d
     {access?.transfer==="cloud"&&<p role="status">{access.shopName} · {locale==="ar"?"تعدد الأجهزة مُفعّل. سجّل الدخول عبر الإنترنت.":"Mode en ligne actif. Connectez-vous."}</p>}
     {server&&remote.message}
     {!remote.confirming&&<form onSubmit={submit}>
-      <label>{t("اسم المستخدم")}<input ref={usernameRef} name="username" required autoComplete={server?"off":"username"} value={username} onChange={event=>setUsername(event.target.value)}/></label>
-      <label>{t("كلمة المرور")}<input ref={passwordRef} name="password" type="password" required={!deviceEntry||username!=="0000"} autoComplete={server?"off":"current-password"} value={password} onChange={event=>setPassword(event.target.value)}/></label>
+      <label>{t("اسم المستخدم")}<input ref={usernameRef} name="username" required disabled={loading} autoCapitalize="none" spellCheck={false} autoComplete={server?"off":"username"} value={username} onChange={event=>setUsername(event.target.value)}/></label>
+      <label>{t("كلمة المرور")}<input ref={passwordRef} name="password" type="password" disabled={loading} required={!!access?.transfer||!deviceEntry||username!=="0000"} autoComplete={server?"off":"current-password"} value={password} onChange={event=>setPassword(event.target.value)}/></label>
+      {server&&<StorePasswordHelp/>}
       {error&&<p className="login-error" role="alert">{error}</p>}
-      <div className="login-actions"><button className="login-submit" type="submit" disabled={submitting||(deviceEntry&&!access)}>{submitting?t("جارٍ الدخول..."):t("تسجيل الدخول")}</button>{exitButton}</div>
+      <div className="login-actions"><button className="login-submit" type="submit" disabled={submitting||loading}>{submitting?t("جارٍ الدخول..."):t("تسجيل الدخول")}</button>{exitButton}</div>
       {access?.online&&!access.transfer&&!access.setup&&<button type="button" className="soft" disabled={submitting} onClick={()=>{setUsername("");setPassword("");setError("");remote.clear();setOnline(!server)}}>{server?local:cloud}</button>}
     </form>}
   </>;

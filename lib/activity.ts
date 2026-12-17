@@ -1,3 +1,4 @@
+import { localShopDay } from "./invoice-dates.ts";
 import { randomUUID } from "node:crypto";
 import type { SqliteDatabase, SqliteSession, DbDocument } from "./sqlite.ts";
 import { getPrincipalFromRequest, hasCapability, type Principal, type Capability } from "./auth.ts";
@@ -24,7 +25,7 @@ const fields: Record<string, string[]> = {
   import: ["id","sourceType","state","phase","phaseIndex","fingerprint","createdAt","completedAt","processed","created","existing"],
   session: ["id","username","name"],
 };
-fields.document.push("paymentAccountName", "fromAccountName", "toAccountName", "accountAdjustmentDirection", "expenseCategoryName", "partyOpeningDirection", "stockDelta");
+fields.document.push("recordedDay", "paymentAccountName", "fromAccountName", "toAccountName", "accountAdjustmentDirection", "expenseCategoryName", "partyOpeningDirection", "stockDelta");
 const lineFields = ["id","productId","description","quantity","unitPrice","lineTotal","lineTotalMode","costAtSale","grossProfit","warehouseId"];
 const pick = (row: Row, keys: string[]) => {
   const selected: Record<string,unknown>={};
@@ -145,6 +146,9 @@ export async function finishActivity(db: SqliteDatabase, capture: ActivityCaptur
   if(!changes.length)return null;
   if(!primary.id||!changes.some(change=>change.entityType===primary.entityType&&change.entityId===primary.id)){const first=changes[0];primary={collection:"",entityType:first.entityType,id:first.entityId};}
   const primaryChange=changes.find(change=>change.entityType===primary.entityType&&change.entityId===primary.id),value=primaryChange?.after??primaryChange?.before;
+  if ((capture.action === "sale.post" || capture.action === "purchase.post") && value && typeof value.recordedAt === "string") {
+    value.recordedDay = localShopDay(new Date(value.recordedAt));
+  }
   let reference=primary.entityType==="document"?displayDocumentNumber(value??{}):String(value?.name??value?.username??primary.id);
   if(capture.action.startsWith("account-opening-balance-correction.")||capture.action==="payment-account.create"){const movement=await db.collection("financialMovements").findOne(capture.action==="payment-account.create"?{paymentMethod:primary.id,type:"opening-balance"}:{$or:[{id:resultId},{id:text(capture.input.movementId??capture.input.documentId)}]});if(movement)reference=displayFinancialMovementDocumentNumber(movement);}
   return appendActivity(db,{action:capture.action,entityType:primary.entityType,entityId:primary.id,reference,actor:capture.actor,origin:capture.origin,changes,...(value?.kind?{documentKind:String(value.kind)}:{}),...(value?.businessDate?{businessDate:String(value.businessDate)}:{}),...(text(capture.input.reason)?{reason:text(capture.input.reason)}:{})});

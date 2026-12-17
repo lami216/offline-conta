@@ -1003,7 +1003,7 @@ function Pos({
     if (!await prepareEditorReplacement()) return;
     const loadedLines = document.lines.map(line => ({ productId: String(line.productId), quantity: String(line.quantity), piecePrice: String(line.unitPrice), unitPrice: "", actualQuantity: "", ...storedInvoiceAmountDraft(line) }));
     const loadedPayment = document.paymentMethod ?? "note", loadedParty = document.partyId ?? "", loadedMode = document.pricingMode ?? "retail";
-    setLines(loadedLines); setPayment(loadedPayment); setPartyId(loadedParty); setPriceMode(loadedMode); setEditingDocumentId(document.id); setSelectedLine(null); setQuery("");
+    setInvoiceDay(""); setLines(loadedLines); setPayment(loadedPayment); setPartyId(loadedParty); setPriceMode(loadedMode); setEditingDocumentId(document.id); setSelectedLine(null); setQuery("");
     baseline.current = JSON.stringify({ lines: loadedLines, payment: loadedPayment, partyId: loadedParty, priceMode: loadedMode }); clearEditRequest();
   };
   // A new parent request is the event; loading explicitly replaces every editor field.
@@ -1039,6 +1039,7 @@ function Pos({
     }
     if (validation.warnings.length && !await confirmAction({title:tr("تنبيه البيع بأقل من التكلفة"),message:belowCostConfirmation(locale, validation.warnings),tone:"warning"})) return;
     if (payment === "note" ? !partyId : !payment) { (payment === "note" ? customerRef.current : paymentRef.current)?.focus(); return; }
+    if (!await confirmInvoiceDay(invoiceDay, editingDocumentId, confirmAction)) return;
     submittingRef.current = true;
     const resetSuccessfulDraft = () => {
       clearPersistedSaleDraft(sessionStorage);
@@ -1092,15 +1093,33 @@ function PaymentAccountSelect({accounts,value,onChange,placeholder=tr("اختر 
   return <select ref={selectRef} {...props} className={`payment-account-select ${className}`.trim()} value={value??""} required={required} disabled={disabled} onChange={event=>onChange(event.target.value)}><option value="">{placeholder}</option>{options.map(account=><option key={account.id} value={account.id}>{account.name}{account.isArchived?` (${tr("مؤرشف")})`:""}</option>)}</select>
 }
 
-function InvoiceAccountingDate({ day, onChange, document }: { day: string; onChange: (day: string) => void; document: DocumentRecord | null }) {
+function confirmInvoiceDay(day: string, editing: string | null, confirm: ReturnType<typeof useAppConfirm>) {
+  const today = localBusinessDay();
+  if (editing || !day || day === today) return true;
+  return confirm({tone:"warning", title:tr("invoice.accountingDate"), message:tr("changes.confirmDate",{day,today})});
+}
+
+function useCurrentShopDay() {
   const [today, setToday] = useState(localBusinessDay);
   useEffect(() => {
     const refresh = () => setToday(localBusinessDay());
     window.addEventListener("focus", refresh);
-    const timer = window.setInterval(refresh, 60000);
-    return () => { window.removeEventListener("focus", refresh); window.clearInterval(timer); };
+    let timer: number;
+    const schedule = () => {
+      const now = new Date(), next = new Date(now);
+      next.setHours(24,0,0,0);
+      timer = window.setTimeout(() => { refresh(); schedule(); }, Math.min(60000,next.getTime()-now.getTime()+10));
+    };
+    schedule();
+    window.document.addEventListener("visibilitychange", refresh);
+    return () => { window.removeEventListener("focus", refresh); window.document.removeEventListener("visibilitychange", refresh); window.clearTimeout(timer); };
   }, []);
-  return <label className="invoice-accounting-date"><span>{tr("invoice.accountingDate")}</span><input type="date" dir="ltr" value={document ? invoiceEffectiveDay(document) : day || today} readOnly={Boolean(document)} onChange={event => onChange(event.target.value)} /></label>;
+  return today;
+}
+
+function InvoiceAccountingDate({ day, onChange, document }: { day: string; onChange: (day: string) => void; document: DocumentRecord | null }) {
+  const today = useCurrentShopDay();
+  return <label className="invoice-accounting-date"><span>{tr("invoice.accountingDate")}</span><input type="date" dir="ltr" value={document ? invoiceEffectiveDay(document) : day || today} readOnly={Boolean(document)} onChange={event => onChange(event.target.value === localBusinessDay() ? "" : event.target.value)} /></label>;
 }
 function InvoiceEditorToolbar({ number: invoiceNumber, newInvoice, modes, scanner }: { number: string; newInvoice: () => void; modes?: ReactNode; scanner?: ReactNode }) {
   return <div className="invoice-editor-toolbar">
@@ -1156,7 +1175,7 @@ function Purchases({ data, run, openDoc, editRequest, clearEditRequest, requestP
     if (!await prepareEditorReplacement()) return;
     const loadedLines = document.lines.map(line => ({ productId: String(line.productId), quantity: String(line.quantity), unitPrice: String(line.unitPrice), piecePrice: "", actualQuantity: "", ...storedInvoiceAmountDraft(line) }));
     const loadedPayment = document.paymentMethod ?? "note", loadedParty = document.partyId ?? "", loadedWarehouse = document.warehouseId ?? "";
-    setLines(loadedLines); setPayment(loadedPayment); setPartyId(loadedParty); setWarehouseId(loadedWarehouse); setEditingDocumentId(document.id); setSelectedLine(null); setQuery("");
+    setInvoiceDay(""); setLines(loadedLines); setPayment(loadedPayment); setPartyId(loadedParty); setWarehouseId(loadedWarehouse); setEditingDocumentId(document.id); setSelectedLine(null); setQuery("");
     baseline.current = JSON.stringify({ lines: loadedLines, payment: loadedPayment, partyId: loadedParty, warehouseId: loadedWarehouse }); clearEditRequest();
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps, react-hooks/set-state-in-effect
@@ -1178,6 +1197,7 @@ function Purchases({ data, run, openDoc, editRequest, clearEditRequest, requestP
     if (!warehouseId) { warehouseRef.current?.focus(); return; }
     if (!lines.length) { productSearchRef.current?.focus(); return; }
     if (payment !== "note" && !payment) { paymentRef.current?.focus(); return; }
+    if (!await confirmInvoiceDay(invoiceDay, editingDocumentId, confirmAction)) return;
     submittingRef.current = true;
     try {
     const wasEditing = Boolean(editingDocumentId);
@@ -2603,7 +2623,11 @@ function Linked({
 }
 
 function InvoiceQuickBrowser({ title, docs, openDoc }: { title: string; docs: DocumentRecord[]; openDoc: (id: string) => void }) {
-  const today = localBusinessDay(), [from, setFrom] = useState(today), [to, setTo] = useState(today), [allTime, setAllTime] = useState(false), [page, setPage] = useState(1);
+  const today = useCurrentShopDay();
+  const [period, setPeriod] = useState<{from:string;to:string}|null>(null), [allTime, setAllTime] = useState(false), [page, setPage] = useState(1);
+  const {from,to} = period ?? {from:today,to:today};
+  const setFrom = (value:string) => setPeriod({from:value,to});
+  const setTo = (value:string) => setPeriod({from,to:value});
   const visible = useMemo(() => filterDocumentsByDate(docs, from, to, allTime), [docs, from, to, allTime]);
   const statusCustomer = (document: DocumentRecord) => { const credit = document.paymentMethod === "note" || document.dueTotal > 0 || document.paidTotal < document.total; const customer = invoicePartyName(document) || tr("بيع مباشر"); if (credit) return `${customer} · ${tr("ملاحظة")}`; if (document.status === "posted" || document.paidTotal >= document.total) return `${customer} · ${tr("مدفوعة")}`; return `${customer} · ${tr("معتمد")}`; };
   const columns=useMemo(()=>[{key:"number",type:"number" as const,get:(d:DocumentRecord)=>d.sequence??d.number},{key:"party",type:"text" as const,get:(d:DocumentRecord)=>statusCustomer(d)},{key:"total",type:"money" as const,get:(d:DocumentRecord)=>d.total}],[]),{sort,sortedRows,toggle}=useSortableRows(visible,columns);

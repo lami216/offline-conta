@@ -34,6 +34,26 @@ const snapshot=async()=>(await backup.createNativeBackup(db)).collections;
 const purchase=()=>({type:'purchase.post',warehouseId:'w',paymentMethod:'cash',lines:[{productId:'p',quantity:2,unitPrice:10}]});
 const sale=()=>({type:'sale.post',warehouseId:'w',paymentMethod:'cash',lines:[{productId:'p',quantity:1,piecePrice:30}]});
 
+test('changes projection excludes ordinary posts, paginates after filtering and preserves the journal', async()=>{
+  const usual = await ok(purchase());
+  const other = await ok({...sale(), businessDate:"2020-03-01"});
+  const another = await ok({...purchase(), businessDate:"2090-06-09"});
+  const plain = await ok(sale());
+  await ok({...sale(), type:"sale.update", documentId:plain, lines:[{productId:"p",quantity:1,piecePrice:32}]});
+  const all = await read();
+  assert.equal(all.body.total,5);
+  const result=await read({scope:"changes"});
+  assert.equal(result.body.total,3);
+  assert.deepEqual(result.body.rows.map(r=>r.entityId),[plain,another,other]);
+  assert(!result.body.rows.some(r=>r.entityId===usual));
+  assert.equal(result.body.rows[0].action,"sale.update");
+  const page=await read({scope:"changes",export:"1",page:"2",pageSize:"1"});
+  assert.equal(page.body.total,3);
+  assert.equal(page.body.rows[0].entityId,another);
+  assert.equal((await read({scope:"changes",action:"sale.post"})).body.total,1);
+  assert.equal((await journal()).length,5);
+});
+
 test('real POST journals one committed operation with real actor/time and curated before/after; retry does not repeat it',async()=>{
   const started=Date.now(),body=purchase(),key=randomUUID(),id=await ok(body,{key}),rows=await journal();
   assert.equal(rows.length,1);const event=rows[0];

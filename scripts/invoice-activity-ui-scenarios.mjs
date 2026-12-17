@@ -57,6 +57,9 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     if (kind === "sale") layouts = await captureControlLayouts({ cdp, screenshot, scope: workspace + " .invoice-editor-toolbar", name: "invoice-accounting-date-ar", widths: [1280, 760, 480] });
     const started = Date.now();
     await click(workspace + " .checkout-footer button.primary.wide");
+    await until(() => evaluate('Boolean(document.querySelector(".app-confirm-actions button.warn"))'), "different accounting date warning");
+    assert((await evaluate('document.querySelector(".app-confirm-dialog").textContent')).includes(dates[kind]));
+    await click(".app-confirm-actions button.warn");
     await until(async () => {
       stored[kind] = (await database.collection("documents").find({ kind, status: "posted", partyId }).toArray()).find(item => item.lines?.some(line => line.productId === productId));
       return stored[kind] && await evaluate('!window.__payrollBusy');
@@ -88,6 +91,8 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   assert.equal(updated.after.total, 27);
   assert((await query("/api/activity?search=" + short)).rows.some(row => row.entityId === paymentId && row.reference === short));
   assert(!(await query("/api/activity?from=" + dates.sale + "&to=" + dates.sale)).rows.some(row => row.entityId === stored.sale.id));
+  assert(!(await query("/api/activity?scope=changes&search=" + short)).rows.some(row => row.entityId === paymentId));
+  await command({type:"party-cash.update",documentId:paymentId,direction:"receive",amount:6,paymentMethod:"cash",note:"بيان اختبار السجل"});
   assert.equal(await evaluate('window.__smokeSetView("activity-report")'), true);
   await until(() => evaluate('Boolean(document.querySelector(".activity-workspace input[type=search]"))'), "journal filters");
   await fill('.activity-workspace input[type=search]', short);
@@ -153,12 +158,12 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   await openJournalRow("party-cash.update");
   assert.match(await detailsText(".activity-detail-facts"), /تغيير مبلغ القبض التجريبي/);
   const changedPayment = await detailsText(".activity-change-list");
-  assert.match(changedPayment, /5/);
+  assert.match(changedPayment, /6/);
   assert.match(changedPayment, /8/);
   await closeDetails();
   layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: ".activity-filters", name: "activity-report-ar", widths: [1280, 760, 480] }));
   await evaluate('window.__smokeSetLocale("fr")');
-  await until(() => evaluate('document.querySelector(".activity-results legend")?.textContent==="Journal des opérations"'), "French journal");
+  await until(() => evaluate('document.querySelector(".activity-results legend")?.textContent==="Journal des modifications"'), "French journal");
   layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: ".activity-filters", name: "activity-report-fr", widths: [1280, 480] }));
   await evaluate('window.__smokeSetLocale("ar")');
   return { invoiceIds: [stored.purchase.id, stored.sale.id], paymentReference: short, activityCount: affected.length, layouts };

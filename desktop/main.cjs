@@ -98,58 +98,10 @@ function approvedPOS(target){
   return true;
  }catch{return true}
 }
-// Only transmit store credentials to the HTTPS origin explicitly approved
-// for this installation, never follow an environment change after pinning.
-async function enterTrialOrigin(){
- const setup=new BrowserWindow({width:540,height:330,resizable:false,title:PRODUCT_NAME,autoHideMenuBar:true,
-  webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,devTools:false}});
- setup.setMenu(null);
- setup.webContents.setWindowOpenHandler(()=>({action:'deny'}));
- setup.webContents.on('will-navigate',event=>event.preventDefault());
- const html=`<!doctype html><html dir="rtl" lang="ar"><meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'">
-  <style>body{margin:28px;font:15px Tahoma,Arial;color:#142b2c}input,button{font:inherit;padding:10px;border:1px solid #98b2ac;border-radius:7px}input{width:100%;box-sizing:border-box;margin:12px 0 18px}button{background:white;color:#163a36}#ok{background:#0a746a;color:white}</style>
-  <h3>عنوان خادم التجربة · Serveur de test</h3>
-  <label>أدخل عنوان HTTPS المعتمد من مدير النظام<input id="url" dir="ltr" type="url" required maxlength="250" autocomplete="off" autofocus placeholder="https://"></label>
-  <button id="ok">متابعة · Continuer</button> <button id="skip">بدون اتصال · Hors ligne</button></html>`;
- try{
-  await setup.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html));
-  return await Promise.race([
-   new Promise(resolve=>setup.once('closed',()=>resolve(''))),
-   setup.webContents.executeJavaScript(`new Promise(resolve=>{
-    const address=document.getElementById('url');
-    document.getElementById('ok').onclick=()=>{if(address.reportValidity())resolve(address.value.trim())};
-    document.getElementById('skip').onclick=()=>resolve('');
-   })`)
-  ]);
- }finally{if(!setup.isDestroyed())setup.destroy()}
-}
-async function chooseTrialOrigin(){
- const folder=join(app.getPath('userData'),'config'),file=join(folder,'trusted-origin');
- function origin(raw){
-  const u=new URL(raw.trim());
-  if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('Invalid service origin');
-  return u.origin;
- }
- try{return origin(await readFile(file,'utf8'))}catch(error){if(error.code!=='ENOENT')throw error}
- const candidate=process.env.ALKARNA_V7_ORIGIN||await enterTrialOrigin();
- if(!candidate)return '';
- const target=origin(candidate);
- const {response}=await dialog.showMessageBox({type:'question',title:PRODUCT_NAME,
-  message:'هل تثق بعنوان خادم التجربة؟  |  Confirmer le serveur de test',
-  detail:target+'\n\nاستخدم حسابًا وبيانات تجريبية فقط. لن يتم إرسال أي بيانات من نسختك الأصلية.\nUtilisez uniquement des données de test.',
-  buttons:['اعتماد العنوان  ·  Confirmer','بدون اتصال  ·  Hors ligne'],cancelId:1,defaultId:1,noLink:true});
- if(response!==0)return '';
- await mkdir(folder,{recursive:true});
- await writeFile(file,target,{flag:'wx',mode:0o600});
- return target;
-}
+// This isolated build accepts only the operator-confirmed V7 origin.
 async function start(){
  if(!lock)return;
- if(trial){
-  try{process.env.ALKARNA_V7_ORIGIN=await chooseTrialOrigin()}
-  catch{process.env.ALKARNA_V7_ORIGIN='';dialog.showErrorBox(PRODUCT_NAME,'تحقق من عنوان الخادم الآمن. Vérifiez l’adresse HTTPS du serveur.')}
- }
+ if(trial)process.env.ALKARNA_V7_ORIGIN='https://www.alkarne.online';
  registerPrintingHandlers();
  nativeBackup=createNativeBackupService({dialog,getWindow:()=>window,homeDirectory:app.getPath('home'),getLocale:currentLocale,log:stamp,writeBackup:createIsolatedBackupWriter()});
  registerNativeBackupHandler({ipcMain,service:nativeBackup,getWindow:()=>window,getOrigin:()=>serverUrl,fetchResponse:fetch,isClosing:()=>quitting||Boolean(closeFlow?.isActive())});

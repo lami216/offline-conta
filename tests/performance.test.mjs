@@ -3,7 +3,7 @@ import test from "node:test";
 import Database from "better-sqlite3";
 import { ensureDatabaseSchema, SqliteDatabase } from "../lib/sqlite.ts";
 import { buildReport, buildSalesPerformance, parseReportFilters } from "../lib/reports.ts";
-import { bestMonth, calendarPeriod, rankProducts, summarizePerformance } from "../lib/performance.ts";
+import { bestMonth, calendarPeriod, productMix, rankCategories, rankProducts, summarizePerformance } from "../lib/performance.ts";
 
 const day="2026-12-17", at=day+"T12:01:00.000Z";
 const product=(id,extra={})=>({id,sku:id,name:"Product "+id,...extra});
@@ -128,4 +128,34 @@ test("date-only rows are not fabricated midnight sales and equal names keep inde
   assert.equal(data.unclocked.revenue,40);
   assert.equal(data.customers.length,2);
   assert.equal(data.groups[0].id,"");
+});
+
+test("category counts and product percentages follow net units, not prices or invoice lines",()=>{
+  const catalog=[product("a",{categoryId:"g"}),product("b",{categoryId:"g"}),product("c",{categoryId:"h"}),product("d")];
+  const categories=["g","h","idle"].map(id=>({id,name:id}));
+  const docs=[sale("s",[]),sale("r",[],{kind:"return"}),sale("v",[],{status:"voided"})];
+  const facts=[["s","a",4,8],["s","a",3,6],["r","a",-1,-2],["s","b",2,4],["s","c",1,300],["s","d",1,1],["v","c",100,9999]]
+    .map(([documentId,productId,quantity,revenue])=>({documentId,productId,quantity,revenue,profit:0}));
+  const {groups,products}=summarizePerformance(day,day,docs,facts,catalog,categories);
+  const counts=rankCategories(groups,"top").map(g=>[g.id,g.units,g.invoices]);
+  assert.deepEqual(counts,[["g",8,1],["",1,1],["h",1,1]]);
+  assert.equal(rankCategories(groups,"bottom").at(-1).id,"g");
+  assert.deepEqual(rankCategories(groups,"idle").map(g=>g.id),["idle"]);
+  const mix=productMix(products);
+  assert.equal(mix.total,10);
+  assert.deepEqual(mix.slices.map(s=>[s.id,s.tenths]),[["a",600],["b",200],["c",100],["d",100]]);
+});
+test("product shares combine the tail, preserve identities and handle empty or negative balances",()=>{
+  const rows=Array.from({length:7},(_,i)=>({...product(String(i)),name:"Same",units:0.25,revenue:50,activity:true}));
+  const negative={...rows[0],id:"credit",units:-5};
+  const {slices,total}=productMix([...rows,negative]);
+  assert.equal(total,1.75);
+  assert.equal(slices.length,6);
+  assert.equal(slices[5].id,null);
+  assert.equal(slices[5].units,0.5);
+  assert.equal(slices[5].revenue,100);
+  assert.equal(slices.reduce((sum,s)=>sum+s.tenths,0),1000);
+  assert.equal(productMix([rows[0]]).slices[0].tenths,1000);
+  assert.deepEqual(productMix([negative,{...rows[0],units:0}]).slices,[]);
+  assert.equal(productMix([]).total,0);
 });

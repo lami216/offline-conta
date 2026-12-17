@@ -120,12 +120,41 @@ export function summarizePerformance(from:string,to:string,documents:Row[],facts
   }
   const sorted=(rows:Map<string,SalesGroup>)=>[...rows.values()].filter(r=>r.invoices||r.revenue||r.units)
     .sort((a,b)=>b.revenue-a.revenue||a.name.localeCompare(b.name));
-  return {from,to,monthly,totals,series,hours,unclocked,discounts,discountedSales,groups:sorted(groups),customers:sorted(customers),products:[...products.values()].filter(p=>!p.archived||p.activity)};
+  // Keep inactive categories available for the "without sales" view only.
+  for(const c of categories)if(!c.isArchived)groupRow(groups,String(c.id),String(c.name??""));
+  return {from,to,monthly,totals,series,hours,unclocked,discounts,discountedSales,groups:[...groups.values()],customers:sorted(customers),products:[...products.values()].filter(p=>!p.archived||p.activity)};
 }
 export type Ranking = "units"|"invoices"|"revenue";
 export function rankProducts(products:RankedProduct[],key:Ranking,mode:"top"|"bottom"|"idle"){
   return products.filter(p=>mode==="idle"?!p.archived&&!p.activity:p.activity&&p[key]>0)
     .sort((a,b)=>(mode==="bottom"?1:-1)*(a[key]-b[key])||a.name.localeCompare(b.name,"ar")||a.id.localeCompare(b.id));
+}
+
+export function rankCategories(groups:SalesGroup[],mode:"top"|"bottom"|"idle"){
+  return groups.filter(g=>mode==="idle"?!g.invoices&&!g.units&&!g.revenue:g.units>0)
+    .sort((a,b)=>(mode==="bottom"?1:-1)*(a.units-b.units)||a.name.localeCompare(b.name,"ar")||a.id.localeCompare(b.id));
+}
+
+type Slice={id:string|null;name:string;units:number;revenue:number;tenths:number};
+export function productMix(products:RankedProduct[]){
+  // Subtract returns per product before ranking. A net credit cannot form a pie slice.
+  const rows=rankProducts(products,"units","top");
+  const total=rows.reduce((sum,p)=>sum+p.units,0);
+  const slices:Slice[]=rows.slice(0,5).map(({id,name,units,revenue})=>({id,name,units,revenue,tenths:0}));
+  if(rows.length>5){
+    const rest:Slice={id:null,name:"",units:0,revenue:0,tenths:0};
+    for(const p of rows.slice(5)){rest.units+=p.units;rest.revenue+=p.revenue}
+    slices.push(rest);
+  }
+  // Distribute the rounding remainder so the legend adds up to exactly 100.0%.
+  const fractions=slices.map(s=>{
+    const exact=s.units/total*1000;
+    s.tenths=Math.floor(exact);
+    return {slice:s,remainder:exact-s.tenths};
+  }).sort((a,b)=>b.remainder-a.remainder);
+  const missing=1000-slices.reduce((sum,s)=>sum+s.tenths,0);
+  for(const {slice} of fractions.slice(0,missing))slice.tenths++;
+  return {total,slices,rows};
 }
 
 export type Period={from:string;to:string};

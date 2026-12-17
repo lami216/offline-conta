@@ -602,7 +602,7 @@ export async function buildSalesPerformance(db: Db, from: string, to: string) {
     accountingDocuments(db,filters,{kind:"sale",status:"posted"}),
     db.collection("documents").find({kind:"return",status:"posted",...matchDate(filters)}).toArray(),
     db.collection("products").find().project({id:1,name:1,sku:1,isArchived:1,categoryId:1}).toArray(),
-    db.collection("productCategories").find().project({id:1,name:1}).toArray()
+    db.collection("productCategories").find().project({id:1,name:1,isArchived:1}).toArray()
   ]);
   const documents=[...sales,...returns];
   const facts=await saleFacts(db,documents,filters);

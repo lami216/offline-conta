@@ -4,7 +4,7 @@ import { isReportChange } from "../lib/activity-changes.ts";
 import { calculatePartyFinancialSummaries } from "../app/party-metrics.ts";
 import { round, split, lockPack } from "./math.mjs";
 
-const key="alkarna-preview-v5:";
+const key="alkarna-preview-v6:";
 function scopedStorage(){
   const memory=new Map();
   return {

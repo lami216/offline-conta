@@ -6,9 +6,10 @@ import { useI18n } from "./i18n/provider";
 import { accountingNumber as num, money, type BootstrapData } from "./domain";
 import { localShopDay } from "../lib/invoice-dates.ts";
 import { getDisplayCurrencyCode } from "../lib/currency-core";
-import { bestMonth, calendarPeriod, rankProducts, shiftDay, type Metric, type Performance, type Period, type Ranking, type SalesGroup } from "../lib/performance.ts";
+import { bestMonth, calendarPeriod, productMix, rankCategories, rankProducts, shiftDay, type Metric, type Performance, type Period, type Ranking, type SalesGroup } from "../lib/performance.ts";
 
-const colors=["#007e9b","#00a2c9","#92c93e","#81b839","#638b2b","#e3acd6","#51a5d3","#f678ad","#fc8385","#6a89a7","#2598e1","#62b9ed"];
+const colors=["#0d7065","#243f73","#b46b19","#3978a0","#816293","#8295a7"];
+const monthColors=["#284676","#315887","#386d98","#176668","#0d7065","#1a8074","#254979","#305c8a","#39729a","#146365","#0d7065","#1a8074"];
 const shade=(i:number)=>colors[i%colors.length];
 const yearMonth=(key:string)=>Number(key.slice(5,7));
 const dateText=(key:string)=>key.split("-").reverse().join("/");
@@ -41,6 +42,7 @@ function Chart({values,names,onSelect,selected,unit,valuesOn=true,kind}:{values:
   const lo=Math.floor(min/step)*step,hi=Math.max(lo+step,Math.ceil(max/step)*step);
   const y=(n:number)=>(hi-n)*100/(hi-lo);
   const ticks=Array.from({length:1+Math.round((hi-lo)/step)},(_,i)=>Number((lo+i*step).toPrecision(10)));
+  const bar=(i:number)=>kind==="year"?monthColors[i]:kind==="hour"&&values[i]===max?"var(--navy)":"var(--accent)";
   const sparse=kind!=="year"&&values.length>9;
   const interval=Math.ceil(values.length/(kind==="trend"?10:7));
   const tip=hover!=null&&hover<values.length?hover:null;
@@ -54,9 +56,9 @@ function Chart({values,names,onSelect,selected,unit,valuesOn=true,kind}:{values:
         return <button type="button" className="ak-column" key={i} aria-label={info} aria-pressed={onSelect?isSelected:undefined}
           onPointerEnter={()=>setHover(i)} onFocus={()=>setHover(i)} onBlur={()=>setHover(null)}
           onClick={()=>{if(onSelect)onSelect(i);else setHover(i)}}>
-          <span className="ak-block" style={{backgroundColor:kind==="trend"?"#32a9c7":shade(i),top:Math.min(y(v),y(0))+"%",height:percent+"%"}}/>
-          {valuesOn&&!sparse&&<strong className={percent>23&&v>0?"inside":""} style={{top:Math.min(y(v),y(0))+"%",color:percent>23&&v>0&&i%12>=2&&i%12!==4?"#152434":undefined}}>{short(v)}</strong>}
-          {(!sparse||i%interval===0)&&<span className="ak-xlabel">{kind==="year"&&<i style={{background:shade(i)}}/>}{names[i]}</span>}
+          <span className="ak-block" style={{backgroundColor:bar(i),top:Math.min(y(v),y(0))+"%",height:percent+"%"}}/>
+          {valuesOn&&!sparse&&<strong className={percent>23&&v>0?"inside":""} style={{top:Math.min(y(v),y(0))+"%"}}>{short(v)}</strong>}
+          {(!sparse||i%interval===0)&&<span className="ak-xlabel">{kind==="year"&&<i style={{background:bar(i)}}/>}{names[i]}</span>}
         </button>;
       })}
       {tip!=null&&<div className="ak-tooltip" style={{left:Math.max(19,Math.min(81,(tip+.5)/values.length*100))+"%"}}><span>{names[tip]}</span><bdi dir="ltr">{fmt(values[tip],unit)}</bdi></div>}
@@ -118,74 +120,110 @@ function PeriodChooser({period,year,apply}:{period:Period;year:number;apply:(p:P
   </>;
 }
 
-function ProductTable({report}:{report:Performance}){
+type ListProps={initialRows:SalesGroup[]} & (
+  {categoryMode:Mode;catalog?:never;total?:never} |
+  {categoryMode?:never;catalog:Performance["products"];total:number}
+);
+function SalesList({initialRows,categoryMode,catalog,total}:ListProps){
   const {t,l}=useText();
-  const [by,setBy]=useState<Ranking>("revenue"),[mode,setMode]=useState<Mode>("top");
-  const [limit,setLimit]=useState(5),[search,setSearch]=useState("");
-  const [page,setPage]=useState(0);
+  const [by,setBy]=useState<Ranking>("units"),[mode,setMode]=useState<Mode>("top");
+  const [search,setSearch]=useState(""),[page,setPage]=useState(0);
   const modal=useRef<HTMLDialogElement>(null);
-  const rows=useMemo(()=>rankProducts(report.products,by,mode),[report,by,mode]);
-  const query=search.trim().toLowerCase(),matches=rows.filter(p=>!query||(p.name+" "+p.sku).toLowerCase().includes(query));
-  const heading=t("المنتجات","Produits");
-  return <div className="ak-panel ak-products">
-    <div className="ak-heading">
-      <select className="ak-as-title" aria-label={t("ترتيب المنتجات","Classement des produits")} value={mode} onChange={e=>setMode(e.target.value as Mode)}>
-        {(["top","bottom","idle"] as const).map(name=><option value={name} key={name}>{l[name]}</option>)}
-      </select>
-      <select aria-label={t("عدد المنتجات","Nombre de produits")} value={limit} onChange={e=>setLimit(Number(e.target.value))}>
-        {[5,10,20,50].map(n=><option key={n}>{n}</option>)}
-      </select>
-    </div>
-    <div className="ak-cols"><span>{t("المنتج","Produit")}</span>
-      {mode!=="idle"?<select aria-label={t("الترتيب حسب","Trier par")} value={by} onChange={e=>setBy(e.target.value as Ranking)}>
-        <option value="revenue">{t("المبلغ","Montant")}</option><option value="units">{l.units}</option><option value="invoices">{l.invoices}</option>
-      </select>:<span>{t("الرمز","Référence")}</span>}
-    </div>
-    <div className="ak-rows">{rows.slice(0,limit).map(p=>
-      <div className="ak-product" key={p.id}><span title={p.name+" · "+p.sku}>{p.name}</span><bdi dir="ltr">{mode==="idle"?p.sku:num(p[by])}</bdi></div>)}
-      {!rows.length&&<div className="ak-empty">{mode==="idle"?t("كل المنتجات لها حركة","Tous les produits ont été vendus"):l.empty}</div>}
-    </div>
-    <button className="ak-list-link" onClick={()=>{setSearch("");setPage(0);modal.current?.showModal()}}><Search size={13}/>{t("عرض الكل","Tout voir")} ({rows.length})</button>
+  const products=!!catalog;
+  const showShare=products&&mode!=="idle";
+  const rows=useMemo(()=>!catalog||by==="units"&&mode==="top"?initialRows:rankProducts(catalog,by,mode),[catalog,initialRows,by,mode]);
+  const percentage=(units:number)=>{
+    if(!total||units<=0)return "—";
+    const value=Number((units/total*100).toFixed(2));
+    return (value?num(value):"<"+num(.01))+"%";
+  };
+  const query=search.trim().toLowerCase();
+  const title=t("بدون فئة","Sans catégorie");
+  const label=(p:SalesGroup)=>p.name||title;
+  const sku=(p:SalesGroup)=>"sku" in p?String(p.sku):"";
+  const matches=query?rows.filter(p=>(label(p)+" "+sku(p)).toLowerCase().includes(query)):rows;
+  const heading=products?t("المنتجات","Produits"):t("الفئات","Catégories");
+  return <>
+    <button type="button" className="ak-list-link" onClick={()=>{setSearch("");setPage(0);setMode("top");setBy("units");modal.current?.showModal()}}><Search size={13}/>{t("عرض الكل","Tout voir")} ({initialRows.length})</button>
     <dialog ref={modal} className="ak-modal" aria-label={heading} onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();modal.current?.close()}}}>
-      <div><div className="ak-heading"><h3>{l[mode]} ({matches.length})</h3><button className="ak-icon" aria-label={l.close} onClick={()=>modal.current?.close()}><X/></button></div>
-        <input type="text" aria-label={t("بحث","Recherche")} placeholder={t("بحث باسم المنتج أو رمزه","Nom ou référence")} value={search} onChange={e=>{setSearch(e.target.value);setPage(0)}}/>
-        <div className="ak-all"><table><thead><tr><th>{t("الرمز","Réf.")}</th><th>{heading}</th><th>{l.units}</th><th>{l.invoices}</th><th>{l.revenue}</th></tr></thead>
-          <tbody>{matches.slice(page*60,page*60+60).map(p=><tr key={p.id}><td>{p.sku}</td><td>{p.name}</td><td>{num(p.units)}</td><td>{num(p.invoices)}</td><td><bdi dir="ltr">{money(p.revenue)}</bdi></td></tr>)}</tbody></table>
+      <div><div className="ak-heading"><h3>{heading} · {l[categoryMode??mode]} ({matches.length})</h3><button className="ak-icon" aria-label={l.close} onClick={()=>modal.current?.close()}><X/></button></div>
+        {products&&<div className="ak-controls">
+          <select aria-label={t("ترتيب المنتجات","Classement des produits")} value={mode} onChange={e=>{setMode(e.target.value as Mode);setPage(0)}}>
+            {(["top","bottom","idle"] as const).map(name=><option value={name} key={name}>{l[name]}</option>)}
+          </select>
+          {mode!=="idle"&&<select aria-label={t("الترتيب حسب","Trier par")} value={by} onChange={e=>{setBy(e.target.value as Ranking);setPage(0)}}>
+            <option value="units">{l.units}</option><option value="invoices">{l.invoices}</option><option value="revenue">{l.revenue}</option>
+          </select>}
+        </div>}
+        <input type="text" aria-label={t("بحث","Recherche")} placeholder={products?t("بحث باسم المنتج أو رمزه","Nom ou référence"):t("بحث باسم الفئة","Nom de catégorie")} value={search} onChange={e=>{setSearch(e.target.value);setPage(0)}}/>
+        <div className="ak-all"><table><thead><tr>
+          {products&&<th>{t("الرمز","Réf.")}</th>}<th>{heading}</th><th>{l.units}</th>
+          {showShare&&<th>{t("نسبة الكمية","Part du volume")}</th>}<th>{l.invoices}</th><th>{l.revenue}</th>
+        </tr></thead>
+          <tbody>{matches.slice(page*60,page*60+60).map(p=><tr key={p.id}>
+            {products&&<td>{sku(p)}</td>}<td>{label(p)}</td><td>{num(p.units)}</td>
+            {showShare&&<td><bdi dir="ltr">{percentage(p.units)}</bdi></td>}
+            <td>{num(p.invoices)}</td><td><bdi dir="ltr">{money(p.revenue)}</bdi></td>
+          </tr>)}</tbody></table>
           {!matches.length&&<div className="ak-empty">{t("لا توجد نتائج","Aucun résultat")}</div>}
         </div>
         {matches.length>60&&<div className="ak-heading"><button disabled={!page} onClick={()=>setPage(page-1)}>{t("السابق","Précédent")}</button>{page+1} / {Math.ceil(matches.length/60)}<button disabled={(page+1)*60>=matches.length} onClick={()=>setPage(page+1)}>{t("التالي","Suivant")}</button></div>}
       </div>
     </dialog>
+  </>;
+}
+
+function CategoryTable({report}:{report:Performance}){
+  const {t,l}=useText();
+  const [mode,setMode]=useState<Mode>("top"),[limit,setLimit]=useState(5);
+  const rows=useMemo(()=>rankCategories(report.groups,mode),[report,mode]);
+  return <div className="ak-panel ak-categories">
+    <div className="ak-heading">
+      <select className="ak-as-title" aria-label={t("ترتيب الفئات","Classement des catégories")} value={mode} onChange={e=>setMode(e.target.value as Mode)}>
+        <option value="top">{t("الفئات الأكثر مبيعًا","Meilleures catégories")}</option>
+        <option value="bottom">{t("الفئات الأقل مبيعًا","Catégories les moins vendues")}</option>
+        <option value="idle">{t("فئات بدون مبيعات","Catégories sans ventes")}</option>
+      </select>
+      <select aria-label={t("عدد الفئات","Nombre de catégories")} value={limit} onChange={e=>setLimit(Number(e.target.value))}>
+        {[5,10,20,50].map(n=><option key={n}>{n}</option>)}
+      </select>
+    </div>
+    <div className="ak-cols"><span>{t("الفئة","Catégorie")}</span><span>{t("الكمية المبيعة","Quantité vendue")}</span></div>
+    <div className="ak-rows">{rows.slice(0,limit).map(g=>
+      <div className="ak-category" key={g.id}><span title={g.name}>{g.name||t("بدون فئة","Sans catégorie")}</span><bdi dir="ltr">{num(g.units)}</bdi></div>)}
+      {!rows.length&&<div className="ak-empty">{mode==="idle"?t("كل الفئات لها حركة","Toutes les catégories ont une activité"):l.empty}</div>}
+    </div>
+    <SalesList initialRows={rows} categoryMode={mode}/>
   </div>;
 }
 
-function GroupBreakdown({groups}:{groups:SalesGroup[]}){
+function ProductBreakdown({report}:{report:Performance}){
   const {t,l}=useText();
   const [focus,setFocus]=useState<number|null>(null);
-  const positive=groups.filter(g=>g.revenue>0);
-  const slices=positive.slice(0,5).map(g=>({...g,name:g.name||t("بدون فئة","Sans catégorie")}));
-  if(positive.length>5)slices.push({id:"rest",name:t("باقي الفئات","Autres"),invoices:0,units:0,revenue:positive.slice(5).reduce((n,g)=>n+g.revenue,0)});
-  const total=slices.reduce((n,g)=>n+g.revenue,0);
+  const {slices,total,rows}=useMemo(()=>productMix(report.products),[report]);
   const selected=focus!=null?slices[focus]:null;
-  const share=(value:number)=>num(Number((value/total*100).toFixed(1)))+"%";
-  return <div className="ak-panel ak-groups">
-    <h3>{t("الفئات الأكثر مبيعًا","Meilleures catégories")}</h3>
-    <small>{t("حصة كل فئة من المبيعات","Part des ventes par catégorie")}</small>
-    {!slices.length?<div className="ak-empty">{t("لا توجد مبيعات موجبة","Aucune vente positive")}</div>:<div className="ak-donut">
+  const share=(tenths:number)=>(tenths?num(tenths/10):"<"+num(.1))+"%";
+  const name=(s:typeof slices[number])=>s.id===null?t("باقي المنتجات","Autres produits"):s.name;
+  const info=(s:typeof slices[number])=>[name(s),share(s.tenths),l.units+" "+num(s.units),money(s.revenue)].join(" · ");
+  return <div className="ak-panel ak-mix">
+    <div className="ak-heading"><h3>{t("المنتجات الأكثر مبيعًا","Meilleurs produits")}</h3><SalesList initialRows={rows} catalog={report.products} total={total}/></div>
+    <small>{t("حصة كل منتج من صافي الكمية المبيعة","Part des quantités nettes vendues par produit")}</small>
+    {!slices.length?<div className="ak-empty">{t("لا توجد كميات مبيعة موجبة","Aucune quantité nette positive")}</div>:<div className="ak-donut">
       <div className="ak-ring" dir="ltr">
-        <svg viewBox="0 0 120 120" aria-label={t("توزيع المبيعات","Répartition des ventes")} role="img">
+        <svg viewBox="0 0 120 120" aria-label={t("توزيع الكميات حسب المنتج","Quantités par produit")} role="img">
           {slices.map((s,i)=>{
-            const offset=slices.slice(0,i).reduce((v,r)=>v+r.revenue,0)*100/total;
+            const offset=slices.slice(0,i).reduce((v,r)=>v+r.units,0)*100/total;
+            const size=100*s.units/total;
             return <circle key={i} cx="60" cy="60" r="45" pathLength="100" fill="none" stroke={shade(i)} strokeWidth={i===focus?25:21}
-              strokeDasharray={Math.max(.01,100*s.revenue/total-(slices.length>1 ? .28 : 0))+" 100"} strokeDashoffset={-offset} transform="rotate(-90 60 60)"
+              strokeDasharray={(slices.length===1?size:size-Math.min(.32,size*.05))+" 100"} strokeDashoffset={-offset} transform="rotate(-90 60 60)"
               onPointerEnter={()=>setFocus(i)} onPointerLeave={()=>setFocus(null)}>
-              <title>{s.name+" · "+money(s.revenue)+" · "+share(s.revenue)}</title></circle>;
+              <title>{info(s)}</title></circle>;
           })}
         </svg>
-        <div><strong>{selected?share(selected.revenue):short(total)}</strong><small>{selected?short(selected.revenue)+" "+l.unit:l.unit}</small></div>
+        <div><strong>{selected?share(selected.tenths):"100%"}</strong><small>{short(selected?.units??total)} {t("وحدة","unités")}</small></div>
       </div>
-      <div className="ak-key">{slices.map((s,i)=><button key={i} title={money(s.revenue)+" · "+share(s.revenue)} onFocus={()=>setFocus(i)} onBlur={()=>setFocus(null)}
-        onPointerEnter={()=>setFocus(i)} onPointerLeave={()=>setFocus(null)}><i style={{background:shade(i)}}/><span>{s.name}</span><bdi dir="ltr">{num(s.revenue)}</bdi></button>)}</div>
+      <div className="ak-key">{slices.map((s,i)=><button type="button" key={i} title={info(s)} aria-label={info(s)} onFocus={()=>setFocus(i)} onBlur={()=>setFocus(null)}
+        onPointerEnter={()=>setFocus(i)} onPointerLeave={()=>setFocus(null)} onClick={()=>setFocus(i)}><i style={{background:shade(i)}}/><span>{name(s)}</span><bdi dir="ltr">{share(s.tenths)}</bdi></button>)}</div>
     </div>}
   </div>;
 }
@@ -248,7 +286,7 @@ function PeriodPanels({report}:{report:Performance}){
   const name=mode==="count"?t("العدد","Nombre"):t("المبلغ","Montant");
   return <>
     <div className="ak-three">
-      <ProductTable report={report}/>
+      <CategoryTable report={report}/>
       <div className="ak-panel ak-hourly">
         <div className="ak-heading"><h3>{t("المبيعات حسب الساعة","Ventes par heure")}</h3>
           <select aria-label={t("مقياس المبيعات","Mesure des ventes")} value={mode} onChange={e=>setMode(e.target.value as HourMode)}>
@@ -266,7 +304,7 @@ function PeriodPanels({report}:{report:Performance}){
         <div className="ak-total-footer"><span>{mode==="revenue"?l.count:l.revenue}</span><bdi dir="ltr">{mode==="revenue"?num(totals.count):money(totals.revenue)}</bdi></div>
       </div>
     </div>
-    <div className="ak-three ak-grouprow"><GroupBreakdown groups={report.groups}/><Customers customers={report.customers}/></div>
+    <div className="ak-three ak-grouprow"><ProductBreakdown report={report}/><Customers customers={report.customers}/></div>
     <Details report={report}/>
   </>;
 }

@@ -14,6 +14,7 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     # Keep the VS2022 image pinned until the complete packaged Windows smoke is green elsewhere.
@@ -61,33 +62,68 @@ jobs:
       - run: npm run desktop:test-server
       - run: npm run desktop:dist:win
       - run: npm run desktop:test-packaged
-      - name: Verify trial installation and reinstallation on the disposable Windows runner
-        if: github.ref == 'refs/heads/feat/conta-unified-v7-20261217'
+      # Use the known 0.1.30 installer while its GitHub artifact is retained.
+      # Later builds continue to assert the fixed profile, paths and uninstall key.
+      - name: Check retained Windows baseline
+        id: baseline
         shell: pwsh
-        timeout-minutes: 5
+        run: |
+          if ([datetime]::UtcNow -lt [datetime]'2026-12-31T19:00:00Z') { 'available=yes' >> $env:GITHUB_OUTPUT }
+      - name: Download earlier Windows setup for the upgrade test
+        if: steps.baseline.outputs.available == 'yes'
+        uses: actions/download-artifact@v7
+        with:
+          name: AlKarna-Windows-x64-925
+          run-id: 50144229596
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/previous-alkarna
+      - name: Verify AlKarna in-place upgrade and reinstall on a clean Windows runner
+        shell: pwsh
+        timeout-minutes: 7
         run: |
           $ErrorActionPreference = 'Stop'
           $setup = (Resolve-Path -LiteralPath 'dist/AlKarna-Setup-x64.exe').Path
           $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
-          $target = Join-Path $env:LOCALAPPDATA 'Programs\Conta-V7-Trial'
-          $profile = Join-Path $env:APPDATA 'Conta-V7-Trial'
-          if ((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $profile)) { throw 'Expected a fresh Windows runner' }
-          New-Item -Path $profile -ItemType Directory | Out-Null
-          $marker = Join-Path $profile 'trial-test.txt'
+          $target = Join-Path $env:LOCALAPPDATA 'Programs\alkarna-desktop'
+          $dataRoot = Join-Path $env:APPDATA 'الكرنه'
+          $exe = Join-Path $target 'الكرنه.exe'
+          $previous = Join-Path $env:RUNNER_TEMP 'previous-alkarna\AlKarna-Setup-x64.exe'
+          if ((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $dataRoot)) { throw 'Expected a fresh Windows runner' }
+          function Install-AlKarna([string]$path, [string]$expected) {
+            $job = Start-Process -FilePath $path -ArgumentList '/S','/currentuser' -WindowStyle Hidden -Wait -PassThru
+            if ($job.ExitCode -ne 0) { throw "Installer returned $($job.ExitCode)" }
+            $info = (Get-Item -LiteralPath $exe).VersionInfo
+            if ($info.FileVersion -ne $expected -and $info.ProductVersion -ne $expected) { throw "Expected version $expected" }
+            if ($info.ProductName -ne 'الكرنه') { throw 'AlKarna branding mismatch' }
+            $entries = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty | Where-Object { $_.DisplayName -like 'الكرنه*' })
+            if ($entries.Count -ne 1 -or $entries[0].DisplayVersion -ne $expected) { throw 'Incorrect Windows uninstall registration' }
+            return $entries[0].PSChildName
+          }
+          $key = $null
+          if (Test-Path -LiteralPath $previous) {
+            if ((Get-FileHash -LiteralPath $previous).Hash -ne 'FE9881088185A029A14626C0FCDC6DF432E88909C66272584047522BCAEC2537') { throw 'Unexpected baseline hash' }
+            $key = Install-AlKarna $previous '0.1.30'
+            Write-Host "Existing 0.1.30 installation verified"
+          }
           $id = [guid]::NewGuid().ToString()
-          Set-Content -LiteralPath $marker -Value $id -NoNewline
+          $markers = @('data\alkarna.sqlite','data\alkarna.sqlite-wal','config\license.alkarna-license','config\install-v7.bin','printing-settings.json')
+          foreach ($relative in $markers) {
+            $marker = Join-Path $dataRoot $relative
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($marker)) | Out-Null
+            Set-Content -LiteralPath $marker -Value $id -NoNewline
+          }
           foreach ($pass in 1,2) {
-            $job = Start-Process -FilePath $setup -ArgumentList '/S','/currentuser' -WindowStyle Hidden -Wait -PassThru
-            if ($job.ExitCode -ne 0) { throw "Installer pass $pass returned $($job.ExitCode)" }
-            $exe = Get-Item -LiteralPath (Join-Path $target 'Conta-V7-Trial.exe')
-            if ($exe.VersionInfo.FileVersion -ne $version -and $exe.VersionInfo.ProductVersion -ne $version) { throw 'Unexpected executable version' }
-            if ($exe.VersionInfo.ProductName -ne 'الكرنه – النسخة التجريبية') { throw 'Trial branding mismatch' }
-            if ((Get-Content -LiteralPath $marker -Raw) -ne $id) { throw 'Trial profile changed' }
+            $updatedKey = Install-AlKarna $setup $version
+            if ($key -and $key -ne $updatedKey) { throw 'Windows uninstall key changed' }
+            $key = $updatedKey
+            foreach ($relative in $markers) {
+              if ((Get-Content -LiteralPath (Join-Path $dataRoot $relative) -Raw) -ne $id) { throw "Modified: $relative" }
+            }
             if (Test-Path -LiteralPath (Join-Path $target 'resources\alkarna-runtime\.dev-data')) { throw 'Development state in installer' }
-            foreach ($file in 'resources\app.asar','resources\alkarna-runtime\server.js') {
+            foreach ($file in 'resources\app.asar','resources\alkarna-runtime\server.js','Uninstall الكرنه.exe') {
               if (!(Test-Path -LiteralPath (Join-Path $target $file) -PathType Leaf)) { throw "Missing $file" }
             }
-            Write-Host "Trial installation pass $pass verified, version $version, profile preserved."
+            Write-Host "Pass $pass verified, AlKarna $version, same Windows registration and profile markers."
           }
       - name: Upload mobile restore evidence
         if: always()

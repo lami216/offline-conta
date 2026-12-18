@@ -1,6 +1,6 @@
 {
   "name": "alkarna-desktop",
-  "version": "0.1.31",
+  "version": "0.1.32",
   "description": "Offline desktop accounting and inventory application.",
   "author": "lami216",
   "private": true,
@@ -82,6 +82,7 @@
     "nsis": {
       "oneClick": false,
       "perMachine": false,
+      "deleteAppDataOnUninstall": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,

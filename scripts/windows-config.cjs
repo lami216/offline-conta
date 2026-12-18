@@ -1,14 +1,11 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
-const {build}=require("../package.json");
-const trial=process.env.GITHUB_REF==="refs/heads/feat/conta-unified-v7-20261217" || process.env.CONTA_BUILD_V7_TRIAL==="1";
-// Rename only the visible product and shortcuts. Existing trials keep the same
-// application ID, installation directory, executable and local data profile.
-const trialName="الكرنه – النسخة التجريبية";
-module.exports=trial ? {
-  ...build,
-  appId:"mr.alkarna.desktop.trial7",
-  productName:trialName,
-  extraMetadata:{name:"conta-v7-trial",contaProfile:"trial7"},
-  win:{...build.win,executableName:"Conta-V7-Trial"},
-  nsis:{...build.nsis,allowToChangeInstallationDirectory:false,shortcutName:trialName,runAfterFinish:false},
-}:build;
+const {name,build}=require("../package.json");
+// Every branch ships updates to the same AlKarna Windows product.
+// The app ID fixes the uninstall key. The package name fixes the default directory.
+if(name!=="alkarna-desktop" || build.appId!=="mr.alkarna.desktop" ||
+   build.productName!=="الكرنه" || build.nsis.shortcutName!==build.productName ||
+   build.win.executableName || build.nsis.guid || build.nsis.perMachine ||
+   build.nsis.deleteAppDataOnUninstall!==false || build.extraMetadata?.contaProfile){
+  throw new Error("Unexpected Windows application identity or profile policy");
+}
+module.exports=build;

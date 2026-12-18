@@ -2,8 +2,7 @@
 const {app,BrowserWindow,Menu,shell,dialog,session,ipcMain,safeStorage}=require('electron');
 const {createNativeBackupService,registerNativeBackupHandler}=require('./native-backup.cjs');
 const {createIsolatedBackupWriter}=require('./backup-writer.cjs');
-const trial=app.isPackaged&&require('../package.json').contaProfile==='trial7';
-const PRODUCT_NAME=trial?'الكرنه – النسخة التجريبية':'الكرنه';
+const PRODUCT_NAME='الكرنه';
 const LOCALE_COOKIE='alkarna_locale';
 app.setName(PRODUCT_NAME);
 const {spawn}=require('node:child_process');const {join}=require('node:path');const {mkdirSync,createWriteStream}=require('node:fs');const {writeFile,readFile}=require('node:fs/promises');const crypto=require('node:crypto');const net=require('node:net');const {createCloseFlow}=require('./close-flow.cjs');
@@ -11,15 +10,12 @@ let window,server,quitting=false,ready=false,logStream,logPath,closeFlow,serverU
 const PRINT_PROFILES=new Set(['a4','thermal80','thermal58']);
 const DEFAULT_PRINT_SETTINGS={deviceName:null,profile:'a4'};
 const THERMAL_PAPER_WIDTH_MICRONS={thermal80:80000,thermal58:58000};
-if(trial){
- const directory=join(app.getPath('appData'),'Conta-V7-Trial');
- mkdirSync(directory,{recursive:true});
- app.setPath('userData',directory);
- app.setPath('sessionData',directory);
- app.setAppUserModelId('mr.alkarna.desktop.trial7');
- process.env.ALKARNA_LICENSE_STATE_PATH=join(directory,'config','state-v2.json');
+// Keep the production profile, licence ledger and Windows application identity across branches.
+process.env.ALKARNA_V7_TRIAL='0';
+if(app.isPackaged){
+ delete process.env.ALKARNA_LICENSE_STATE_PATH;
+ app.setAppUserModelId('mr.alkarna.desktop');
 }
-process.env.ALKARNA_V7_TRIAL=trial?'1':'0';
 const lock=app.requestSingleInstanceLock();if(!lock)app.quit();
 app.on('second-instance',()=>{if(window){if(window.isMinimized())window.restore();window.focus()}});
 const freePort=()=>new Promise((resolve,reject)=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p))});s.on('error',reject)});
@@ -122,10 +118,10 @@ function approvedPOS(target){
   return true;
  }catch{return true}
 }
-// This isolated build accepts only the operator-confirmed V7 origin.
+// Keep the accepted V7 service pinned independently of the installer identity.
 async function start(){
  if(!lock)return;
- if(trial)process.env.ALKARNA_V7_ORIGIN='https://www.alkarne.online';
+ if(app.isPackaged)process.env.ALKARNA_V7_ORIGIN='https://www.alkarne.online';
  registerPrintingHandlers();
  nativeBackup=createNativeBackupService({dialog,getWindow:()=>window,homeDirectory:app.getPath('home'),getLocale:currentLocale,log:stamp,writeBackup:createIsolatedBackupWriter()});
  registerNativeBackupHandler({ipcMain,service:nativeBackup,getWindow:()=>window,getOrigin:()=>serverUrl,fetchResponse:fetch,isClosing:()=>quitting||Boolean(closeFlow?.isActive())});

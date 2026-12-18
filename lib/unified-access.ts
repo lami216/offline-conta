@@ -1,7 +1,8 @@
 import { createHash,createHmac,randomUUID } from "node:crypto";
 import { hostname, release } from "node:os";
 import { transferState,type SqliteDatabase } from "./sqlite.ts";
-import { getDeviceId, getLicenseStatus, installLicense, LicenseError, MAX_LICENSE_BYTES, readInstalledLicense } from "./license.ts";
+import { getDeviceId, getLicenseStatus, installLicense, installOnlineLicense, LicenseError, MAX_LICENSE_BYTES, parseLicenseFile, readInstalledLicense } from "./license.ts";
+import { LICENSE_KEY_ID, LICENSE_V2_KEY_ID, ONLINE_WINDOWS_ISSUER } from "./license-public-key.ts";
 import { deliverBatch,disconnectMirror,linkMirror,mirrorBinding,remaining,type Binding } from "./mirror-outbox.ts";
 
 import { freezeSnapshot,frozenProducts,InventoryError,markCloud,sendInventory } from "./v7-transfer.ts";
@@ -50,7 +51,7 @@ export async function enroll(cfg:Config,body:Data,manager:boolean,required?:Bind
   if(typeof body.username!=="string"||!body.username.trim()||typeof body.password!=="string"||!body.password)return fail("credentials");
   const deviceId=await getDeviceId(),deviceName=(hostname()+" · Windows "+release()).slice(0,180);
   const {status,result}=await remote(cfg,"/v7/device/login",{username:body.username.trim(),password:body.password,deviceId,deviceName,
-    version:process.env.ALKARNA_BUILD_NUMBER??"v7"});
+    onlineIssuer:ONLINE_WINDOWS_ISSUER,version:process.env.ALKARNA_BUILD_NUMBER??"v7"});
   if(status===202&&result?.status==="pending")return Response.json({status:"pending",deviceId},{status:202});
   if(status===429)return fail("limited",429);
   if(status!==200||result?.status!=="approved")return fail(status===403?"denied":status===401?"credentials":"unavailable",status===403?403:401);
@@ -66,21 +67,40 @@ export async function enroll(cfg:Config,body:Data,manager:boolean,required?:Bind
     licenseText:typeof result.licenseText==="string"?result.licenseText:undefined});
   return Response.json({status:"confirm",shopName:result.shopName,shopId:result.shopId,token});
 }
+let confirmingMirror=false;
 export async function confirmMirror(cfg:Config,db:SqliteDatabase,token:string){
+  if(confirmingMirror)return fail("retry",409);
+  confirmingMirror=true;
+  try{return await confirmApprovedDevice(cfg,db,token)}
+  finally{confirmingMirror=false}
+}
+async function confirmApprovedDevice(cfg:Config,db:SqliteDatabase,token:string){
   const item=waiting.get(token);
   waiting.delete(token);
   if(!item||item.expires<=Date.now()||item.keyHash!==cfg.keyHash||item.deviceId!==await getDeviceId())return fail("retry",409);
   const current=mirrorBinding(db);
-  if(current&&(current.shopId!==item.shopId||current.keyHash!==cfg.keyHash))return fail("linked",409);
+  if(current&&(current.shopId!==item.shopId||current.keyHash!==cfg.keyHash||
+     current.deviceId!==item.deviceId||current.origin!==cfg.origin))return fail("linked",409);
   let status=await getLicenseStatus();
   if(!status.valid){
     if(!item.licenseText)return fail("license",402);
     try{
-      await installLicense(signedText(item.licenseText));
+      const content=signedText(item.licenseText),doc=parseLicenseFile(content);
+      // Older approvals can already contain an uploaded manual file. Keep its
+      // original verification path and never try a second key if a check fails.
+      if(current&&current.storeId!==doc.payload?.storeId)return fail("linked",409);
+      if(doc.keyId===ONLINE_WINDOWS_ISSUER)await installOnlineLicense(content,item.shopId);
+      else if(doc.keyId===LICENSE_KEY_ID||doc.keyId===LICENSE_V2_KEY_ID)await installLicense(content);
+      else return fail("license",402);
       status=await getLicenseStatus();
     }catch{return fail("license",402)}
   }
   if(!status.valid)return fail("license",402);
+  if(current&&current.storeId!==status.license.storeId)return fail("linked",409);
+  // Pre-existing file licenses have their own legacy store IDs. A grant signed
+  // by the online issuer is only valid for its original approved shop.
+  if(status.license.onlineIssuer===ONLINE_WINDOWS_ISSUER&&status.license.storeId!==item.shopId)
+    return fail("linked",409);
   await linkMirror(db,{deviceId:item.deviceId,storeId:status.license.storeId,shopId:item.shopId,shopName:item.shopName,
     origin:cfg.origin,keyHash:cfg.keyHash});
   return Response.json({status:"mirror"});

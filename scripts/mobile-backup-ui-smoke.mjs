@@ -126,16 +126,20 @@ async function main() {
     window.alkarnaBackup={save:async()=>{const response=await fetch('/__ci/native-backup-save',{method:'POST'});const value=await response.json();if(!response.ok)throw Error(value.error);return value}};
     createRoot(document.getElementById('root')).render(<LocaleProvider initialLocale='ar'><ConfirmationProvider><Shell/></ConfirmationProvider></LocaleProvider>);
   `;
-  const bundle = await build({ absWorkingDir: source, stdin: { contents: entry, resolveDir: source, loader: 'tsx' }, bundle: true, platform: 'browser', format: 'iife', write: false, jsx: 'automatic',
+  const bundle = await build({ absWorkingDir: source, stdin: { contents: entry, resolveDir: source, loader: 'tsx' }, bundle: true, platform: 'browser', format: 'iife', write: false, outfile: 'mobile-restore.js', jsx: 'automatic',
     plugins: [{ name: 'ci-only-existing-components', setup(builder) {
       builder.onLoad({ filter: /[\\/]app[\\/]conta-app\.tsx$/ }, args => ({ contents: fs.readFileSync(args.path, 'utf8') + '\nexport {DataSettings,Records,Warehouses,Parties,Banks,Reports,DocumentDetail};\n', loader: 'tsx', resolveDir: path.dirname(args.path) }));
       builder.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: 'router', namespace: 'ci-navigation' }));
       builder.onLoad({ filter: /.*/, namespace: 'ci-navigation' }, () => ({ contents: "export function useRouter(){return{replace:href=>window.location.assign(href),refresh:()=>{}}}", loader: 'js' }));
     } }], define: { 'process.env.NODE_ENV': JSON.stringify('production') } });
-  browserBundle = bundle.outputFiles[0].contents;
+  // LoginForm imports a CSS module. Preserve both esbuild outputs in memory.
+  const js = bundle.outputFiles.find(file => file.path.endsWith('.js'));
+  assert(js, 'Missing desktop UI bundle');
+  browserBundle = js.contents;
+  const moduleStyles = bundle.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text);
   const styles = [...fs.readFileSync(path.join(source, 'app', 'layout.tsx'), 'utf8').matchAll(/^import "\.\/([^"\r\n]+\.css)";/gm)].map(match => match[1]);
   assert(styles.includes('globals.css'), 'Use the application theme');
-  const css = styles.map(name => fs.readFileSync(path.join(source, 'app', name), 'utf8')).join('\n').replace(/^[ \t]*@import[^\r\n]*;[ \t]*(?:\r?\n|$)/gm, '');
+  const css = [...styles.map(name => fs.readFileSync(path.join(source, 'app', name), 'utf8')), ...moduleStyles].join('\n').replace(/^[ \t]*@import[^\r\n]*;[ \t]*(?:\r?\n|$)/gm, '');
   let backupNumber = 0;
   server = http.createServer(async (request, response) => {
     try {

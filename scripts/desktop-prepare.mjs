@@ -45,7 +45,13 @@ await writeFile(path.join(shellOutput, "package-lock.json"), `${JSON.stringify({
 }, null, 2)}\n`);
 // Materialize traced links so staging also works without Windows symlink privileges.
 // The external aliases below are then replaced with relocatable local shims.
-await cp(path.join(repositoryRoot, ".next", "standalone"), output, {recursive: true, dereference: true});
+const standalone = path.join(repositoryRoot, ".next", "standalone");
+// Local development state can be traced by the web build. Never ship its
+// SQLite database or session material to a desktop installation.
+await cp(standalone, output, {
+  recursive: true, dereference: true,
+  filter: source => !path.relative(standalone, source).split(path.sep).includes(".dev-data"),
+});
 await mkdir(path.join(output, ".next"), {recursive: true});
 await cp(path.join(repositoryRoot, ".next", "static"), path.join(output, ".next", "static"), {recursive: true});
 await cp(path.join(repositoryRoot, "public"), path.join(output, "public"), {recursive: true});

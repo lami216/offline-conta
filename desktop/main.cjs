@@ -3,7 +3,7 @@ const {app,BrowserWindow,Menu,shell,dialog,session,ipcMain,safeStorage}=require(
 const {createNativeBackupService,registerNativeBackupHandler}=require('./native-backup.cjs');
 const {createIsolatedBackupWriter}=require('./backup-writer.cjs');
 const trial=app.isPackaged&&require('../package.json').contaProfile==='trial7';
-const PRODUCT_NAME=trial?'Conta V7 Trial':'الكرنه';
+const PRODUCT_NAME=trial?'الكرنه – النسخة التجريبية':'الكرنه';
 const LOCALE_COOKIE='alkarna_locale';
 app.setName(PRODUCT_NAME);
 const {spawn}=require('node:child_process');const {join}=require('node:path');const {mkdirSync,createWriteStream}=require('node:fs');const {writeFile,readFile}=require('node:fs/promises');const crypto=require('node:crypto');const net=require('node:net');const {createCloseFlow}=require('./close-flow.cjs');

@@ -61,6 +61,34 @@ jobs:
       - run: npm run desktop:test-server
       - run: npm run desktop:dist:win
       - run: npm run desktop:test-packaged
+      - name: Verify trial installation and reinstallation on the disposable Windows runner
+        if: github.ref == 'refs/heads/feat/conta-unified-v7-20261217'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path -LiteralPath 'dist/AlKarna-Setup-x64.exe').Path
+          $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+          $target = Join-Path $env:LOCALAPPDATA 'Programs\Conta-V7-Trial'
+          $profile = Join-Path $env:APPDATA 'Conta-V7-Trial'
+          if ((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $profile)) { throw 'Expected a fresh Windows runner' }
+          New-Item -Path $profile -ItemType Directory | Out-Null
+          $marker = Join-Path $profile 'trial-test.txt'
+          $id = [guid]::NewGuid().ToString()
+          Set-Content -LiteralPath $marker -Value $id -NoNewline
+          foreach ($pass in 1,2) {
+            $job = Start-Process -FilePath $setup -ArgumentList '/S','/currentuser' -WindowStyle Hidden -Wait -PassThru
+            if ($job.ExitCode -ne 0) { throw "Installer pass $pass returned $($job.ExitCode)" }
+            $exe = Get-Item -LiteralPath (Join-Path $target 'Conta-V7-Trial.exe')
+            if ($exe.VersionInfo.FileVersion -ne $version -and $exe.VersionInfo.ProductVersion -ne $version) { throw 'Unexpected executable version' }
+            if ($exe.VersionInfo.ProductName -ne 'الكرنه – النسخة التجريبية') { throw 'Trial branding mismatch' }
+            if ((Get-Content -LiteralPath $marker -Raw) -ne $id) { throw 'Trial profile changed' }
+            if (Test-Path -LiteralPath (Join-Path $target 'resources\alkarna-runtime\.dev-data')) { throw 'Development state in installer' }
+            foreach ($file in 'resources\app.asar','resources\alkarna-runtime\server.js') {
+              if (!(Test-Path -LiteralPath (Join-Path $target $file) -PathType Leaf)) { throw "Missing $file" }
+            }
+            Write-Host "Trial installation pass $pass verified, version $version, profile preserved."
+          }
       - name: Upload mobile restore evidence
         if: always()
         uses: actions/upload-artifact@v7

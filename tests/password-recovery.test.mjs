@@ -5,7 +5,7 @@ import {join} from "node:path";
 import {sqliteHarness} from "./sqlite-harness.mjs";
 import {openRequest,generateKeys,signResponse} from "../lib/recovery-protocol.mjs";
 
-async function scenario(t){
+async function scenario(t,isOwner=false){
   const h=await sqliteHarness();
   const env={...process.env};
   Object.assign(process.env,{NODE_ENV:"test",ALKARNA_DESKTOP:"1",ALKARNA_TEST_DEVICE_ID:"AKD-FA11-0000-2222-BBBB-3333",
@@ -28,14 +28,14 @@ async function scenario(t){
   const license=JSON.stringify({schema:"alkarna-license",version:2,keyId:"alkarna-license-v2",algorithm:"ECDSA_P256_SHA256",payload,signature:Buffer.from(sig).toString("base64url")});
   await installLicense(license);
   const password="synthetic-test-password";
-  const owner={id:"admin1",name:"Test manager",owner:false,username:"Test",usernameNormalized:"test",isActive:true,
+  const owner={id:isOwner?"owner":"admin1",name:"Test manager",owner:isOwner,username:"Test",usernameNormalized:"test",isActive:true,
     permissions:["settings.users.manage","settings.view"],passwordHash:auth.hashPassword(password)};
-  const user={...owner,id:"u2",username:"clerk",usernameNormalized:"clerk",permissions:["pos.view"]};
+  const user={...owner,owner:false,id:"u2",username:"clerk",usernameNormalized:"clerk",permissions:["pos.view"]};
   const users=h.db.collection("users");
   await users.insertMany([owner,user]);
   await h.db.collection("products").insertOne({id:"product",name:"Milk",stocks:{warehouse:20}});
   const origin="http://127.0.0.1:8456",headers={origin,host:"127.0.0.1:8456"};
-  const session=id=>auth.SESSION_COOKIE+"="+auth.createSession({principalType:"user",userId:id});
+  const session=id=>auth.SESSION_COOKIE+"="+auth.createSession(id==="owner"?{principalType:"owner"}:{principalType:"user",userId:id});
   const cookie=session(owner.id),other=session(user.id);
   const invoke=async(data,token="",bad={})=>POST(new Request(origin+"/api/recovery",{method:"POST",
     headers:{...headers,cookie:token,"content-type":"application/json","x-alkarna-recovery":"1",...bad},body:JSON.stringify(data)}));
@@ -54,14 +54,16 @@ async function scenario(t){
   };
   return {h,invoke,call,cookie,other,user,owner,users,setup,privateConfig,authorize,headers,origin,login,auth,readInstalledLicense,license};
 }
-test("owner-only public enrollment and one-time recovery preserve local license, history, accounts and permissions",async t=>{
-  const {h,invoke,call,cookie,other,user,owner,users,setup,privateConfig,authorize,headers,origin,login,auth,readInstalledLicense,license}=await scenario(t);
+for(const isOwner of [true,false])test((isOwner?"owner":"legacy admin")+": public enrollment and one-time recovery preserve local license, history, accounts and permissions",async t=>{
+  const {h,invoke,call,cookie,other,user,owner,users,setup,privateConfig,authorize,headers,origin,login,auth,readInstalledLicense,license}=await scenario(t,isOwner);
   assert.equal((await call({action:"info"})).offlineSetup,true);
   assert.equal((await invoke(setup,cookie,{origin:"https://untrusted.invalid"})).status,403);
   await call(setup,403);
   await call(setup,403,other);
-  await call({...setup,password:"wrong"},403,cookie);
-  await call({...setup,publicConfig:privateConfig},400,cookie);
+  if(isOwner){
+    await call({...setup,password:"wrong"},403,cookie);
+    await call({...setup,publicConfig:privateConfig},400,cookie);
+  }
   await call(setup,200,cookie);
   await call(setup,409,cookie);
   const {grant,requestText,responseText}=await authorize();
@@ -77,7 +79,7 @@ test("owner-only public enrollment and one-time recovery preserve local license,
   await call({action:"offline-verify",responseText},403);
   const after=await users.findOne({id:owner.id});
   assert.deepEqual(after.permissions,owner.permissions);
-  assert.equal(after.owner,false);assert.equal(after.isActive,true);
+  assert.equal(after.owner,isOwner);assert.equal(after.isActive,true);
   assert.equal((await users.findOne({id:user.id})).passwordHash,user.passwordHash);
   const requestWith=c=>new Request(origin,{headers:{...headers,cookie:c}});
   assert.equal(await auth.getPrincipalFromRequest(requestWith(cookie)),null);
@@ -87,7 +89,9 @@ test("owner-only public enrollment and one-time recovery preserve local license,
   assert.equal((await signIn(setup.password)).status,401);
   const fresh=await signIn(reset.newPassword);
   assert.equal(fresh.status,200);
-  assert.equal((await auth.getPrincipalFromRequest(requestWith(fresh.headers.get("set-cookie")))).userId,owner.id);
+  const signedIn=await auth.getPrincipalFromRequest(requestWith(fresh.headers.get("set-cookie")));
+  assert.equal(signedIn?.principalType,isOwner?"owner":"user");
+  if(!isOwner)assert.equal(signedIn.userId,owner.id);
   assert.equal(await readInstalledLicense(),license);
   assert.deepEqual((await h.db.collection("products").findOne({id:"product"})).stocks,{warehouse:20});
   const audit=JSON.stringify(await h.db.collection("auditEvents").find().toArray());

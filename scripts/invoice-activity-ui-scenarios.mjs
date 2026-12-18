@@ -140,7 +140,12 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     await until(() => evaluate('Boolean(document.querySelector("dialog.activity-detail[open]"))'), action + " detail");
   };
   const detailsText = selector => evaluate(`document.querySelector(${JSON.stringify("dialog.activity-detail " + selector)})?.textContent ?? ""`);
-  const closeDetails = () => click("dialog.activity-detail .activity-detail-heading button");
+  const closeDetails = async () => {
+    await click("dialog.activity-detail .activity-detail-heading button");
+    // HTMLDialogElement.close queues a close event. Wait for React's onClose
+    // to unmount the old dialog before clicking another invoice's detail row.
+    await until(() => evaluate('!document.querySelector("dialog.activity-detail")'), "previous journal detail to unmount");
+  };
   await searchJournal(partyName);
   await openJournalRow("sale.update");
   assert.match(await detailsText(".activity-invoice-lines"), new RegExp(productName));

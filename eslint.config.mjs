@@ -7,6 +7,10 @@ const eslintConfig = defineConfig([
   ...nextTs,
   // Override default ignores of eslint-config-next.
   globalIgnores([
+    "recovery-tool/smoke.cjs",
+    "tests/single-login.e2e.cjs",
+    "public/recovery/qrcode.js",
+    "public/recovery/jsQR.js",
     // Default ignores of eslint-config-next:
     ".next/**",
     "out/**",

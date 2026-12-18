@@ -17,7 +17,7 @@ export const CAPABILITIES = [
 ] as const;
 export type Capability = typeof CAPABILITIES[number];
 export type Principal = { principalType:"local"; name:string; permissions:Capability[] } | { principalType:"owner"; name:string; permissions:Capability[] } | { principalType:"user"; userId:string; name:string; username:string; permissions:Capability[] };
-type SessionPayload = { exp:number; principalType:"owner"|"user"; userId?:string; desktopRun?:string };
+type SessionPayload = { recoveryEpoch?:string; exp:number; principalType:"owner"|"user"; userId?:string; desktopRun?:string };
 let cachedSecret:string|undefined;
 function secret(){if(cachedSecret)return cachedSecret;const file=join(process.env.ALKARNA_USER_DATA??join(process.cwd(),".dev-data"),"config","session-secret");try{cachedSecret=readFileSync(file,"utf8").trim()}catch{mkdirSync(dirname(file),{recursive:true});cachedSecret=randomBytes(48).toString("base64url");writeFileSync(file,cachedSecret,{mode:0o600})}return cachedSecret}
 function digest(value:string){return createHmac("sha256",secret()).update(value).digest("base64url")}
@@ -26,7 +26,7 @@ function desktopSessionBinding() {
  // Never put the desktop API token itself in a readable cookie payload.
  return process.env.ALKARNA_DESKTOP==="1"&&token?digest(`desktop-session:${token}`):undefined;
 }
-export function createSession(principal:{principalType:"owner"|"user";userId?:string}={principalType:"owner"},now=Date.now()) {
+export function createSession(principal:{principalType:"owner"|"user";userId?:string;recoveryEpoch?:string}={principalType:"owner"},now=Date.now()) {
  const desktopRun=desktopSessionBinding();
  const payload=Buffer.from(JSON.stringify({...principal,exp:Math.floor(now/1000)+MAX_AGE,...(desktopRun?{desktopRun}:{})})).toString("base64url");
  return `${payload}.${digest(payload)}`;
@@ -46,13 +46,13 @@ function parseSession(token?:string|null,now=Date.now()):SessionPayload|null {
    const currentRun=desktopSessionBinding();
    if(typeof value.desktopRun!=="string"||!currentRun||value.desktopRun!==currentRun)return null;
   } else if(value.exp<=Math.floor(now/1000))return null;
-  return {exp:value.exp,principalType:value.principalType==="user"?"user":"owner",userId:value.userId,...(value.desktopRun?{desktopRun:value.desktopRun}:{})};
+  return {...(typeof value.recoveryEpoch==="string"?{recoveryEpoch:value.recoveryEpoch}:{}),exp:value.exp,principalType:value.principalType==="user"?"user":"owner",userId:value.userId,...(value.desktopRun?{desktopRun:value.desktopRun}:{})};
  } catch {return null}
 }
 export function verifySession(token?:string|null,now=Date.now()){return parseSession(token,now)!==null}
 function tokenFromRequest(request:Request){const cookie=request.headers.get("cookie")??"";return cookie.split(";").map(v=>v.trim()).find(v=>v.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length+1)}
 export function sessionFromRequest(request:Request){return parseSession(tokenFromRequest(request))}
-export async function getPrincipalFromRequest(request:Request):Promise<Principal|null>{const users=(await getDatabase()).collection("users"),session=sessionFromRequest(request);if(!session){if(await users.countDocuments()===0)return {principalType:"local",name:"دخول مباشر",permissions:[...CAPABILITIES]};return null}if(session.principalType==="owner"){const owner=await users.findOne({id:"owner",isActive:true});return owner?{principalType:"owner",name:String(owner.name??owner.username),permissions:[...CAPABILITIES]}:null}if(!session.userId)return null;const user=await users.findOne({id:session.userId,isActive:true});if(!user)return null;const stored=(Array.isArray(user.permissions)?user.permissions:[]).filter((p):p is Capability=>CAPABILITIES.includes(p as Capability)),permissions=expandPermissionDependencies(stored).filter((p):p is Capability=>CAPABILITIES.includes(p as Capability));return {principalType:"user",userId:String(user.id),name:String(user.name),username:String(user.username),permissions}}
+export async function getPrincipalFromRequest(request:Request):Promise<Principal|null>{const users=(await getDatabase()).collection("users"),session=sessionFromRequest(request);if(!session){if(await users.countDocuments()===0)return {principalType:"local",name:"دخول مباشر",permissions:[...CAPABILITIES]};return null}if(session.principalType==="owner"){const owner=await users.findOne({id:"owner",isActive:true});return owner&&owner.recoveryEpoch===session.recoveryEpoch?{principalType:"owner",name:String(owner.name??owner.username),permissions:[...CAPABILITIES]}:null}if(!session.userId)return null;const user=await users.findOne({id:session.userId,isActive:true});if(!user||user.recoveryEpoch!==session.recoveryEpoch)return null;const stored=(Array.isArray(user.permissions)?user.permissions:[]).filter((p):p is Capability=>CAPABILITIES.includes(p as Capability)),permissions=expandPermissionDependencies(stored).filter((p):p is Capability=>CAPABILITIES.includes(p as Capability));return {principalType:"user",userId:String(user.id),name:String(user.name),username:String(user.username),permissions}}
 export function hasCapability(principal:Principal|null,capability:Capability){return principal?.principalType==="local"||principal?.principalType==="owner"||principal?.permissions.includes(capability)===true}
 export async function requireCapability(request:Request,capability:Capability){const principal=await getPrincipalFromRequest(request);if(!principal)return Response.json({error:"غير مصرح أو انتهت صلاحية المستخدم"},{status:401});if(!hasCapability(principal,capability))return Response.json({error:"ليس لديك صلاحية تنفيذ هذه العملية"},{status:403});return null}
 export function normalizeUsername(value:string){return value.trim().toLocaleLowerCase("en-US")}

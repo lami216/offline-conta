@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src %%HASHES%%; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>الكرنه | استرجاع كلمة المرور</title>
+<style>
+:root{--ink:#172427;--muted:#4d6564;--line:#d0dfdc;--bg:#f4f7f6;--teal:#0b6d67;--deep:#123432;--soft:#e7f3f0;--red:#9d2637}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.7 Tahoma,"Segoe UI",Arial,sans-serif}
+[hidden]{display:none!important}
+h1,h2,p,dl,dd{margin:0}
+h1{font-size:clamp(17px,3.2vw,21px);line-height:1.55;color:var(--deep)}
+h2{font-size:19px;line-height:1.55;color:var(--deep)}
+p,small,dt{color:var(--muted)}
+p,dt{font-size:14px}
+small{font-size:13px}
+bdi{unicode-bidi:isolate}
+button,input,textarea{font:inherit}
+button,label{font-weight:700}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:7px 14px;border-radius:7px;border:1px solid #acc2be;color:var(--deep);background:#fff;cursor:pointer;line-height:1.6;font-size:14px}
+button:hover:not(:disabled){background:#eff7f5;border-color:var(--teal)}
+button:active:not(:disabled){transform:translateY(1px)}
+.primary{color:#fff;background:var(--teal);border-color:var(--teal)}
+.primary:hover:not(:disabled){background:#075a55}
+button:disabled{opacity:.52;cursor:not-allowed}
+input:not([type=checkbox]),textarea{width:100%;min-width:0;border:1px solid #aebebb;border-radius:7px;background:#fff;color:var(--ink);padding:10px 12px;line-height:1.55;font-size:16px}
+textarea{resize:vertical;direction:ltr;text-align:left;font:14px/1.55 Consolas,monospace;overflow-wrap:anywhere;word-break:break-all}
+textarea::placeholder{direction:rtl;text-align:right;font:14px/1.7 Tahoma,"Segoe UI",Arial,sans-serif}
+textarea[readonly],input[readonly]{background:#f4f8f7}
+button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #4aa395;outline-offset:2px}
+.stack{display:grid;gap:14px;min-width:0}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.split{justify-content:space-between}
+header{background:#fff;border-top:4px solid var(--teal);border-bottom:1px solid var(--line)}
+.wrap{width:min(910px,calc(100% - 36px));margin-inline:auto}
+header .wrap{display:flex;justify-content:space-between;align-items:center;gap:14px;padding-block:14px}
+.brand{display:flex;align-items:center;gap:12px}
+.brand img{width:48px;height:48px;object-fit:contain}
+.brand strong{display:block;font-size:14px;color:var(--teal)}
+main{padding-block:clamp(24px,6vh,64px) 24px}
+.card{background:white;border:1px solid var(--line);border-radius:13px;padding:clamp(16px,3vw,26px);box-shadow:0 8px 26px #24474207;min-width:0}
+.center{max-width:505px;margin-inline:auto}
+.field{display:grid;gap:5px;min-width:0}
+.choices{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line);margin-bottom:17px;gap:6px}
+.choices button{border:0;border-radius:0;background:transparent;padding:10px 4px;border-bottom:3px solid transparent;color:var(--muted)}
+.choices button[aria-pressed=true]{color:var(--teal);border-bottom-color:var(--teal)}
+.warning{font-size:14px;background:#fffaed;color:#674619;border:1px solid #e7d6ae;padding:11px 14px;border-radius:8px}
+.good{background:var(--soft);color:#125750;border:1px solid #bbdad3;font-size:14px;padding:11px 14px;border-radius:8px}
+#notice{margin-bottom:14px}
+#notice[data-error=yes]{color:var(--red);background:#fff3f3;border-color:#e5b2ba}
+#chooseVault{width:100%;padding-block:13px;justify-content:center;overflow-wrap:anywhere}
+.keyfile{font-family:Consolas,monospace;letter-spacing:.4px;overflow-wrap:anywhere}
+#setupTip{margin-bottom:16px}.meta{padding-bottom:13px;border-bottom:1px solid var(--line);margin-bottom:16px}
+.actions{gap:7px}
+.actions button{min-height:36px;padding:5px 11px;font-size:13px}
+.columns{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+.review{background:#f7faf9;border:1px solid var(--line);border-radius:8px;padding:10px 14px;min-width:0}
+.review dl div{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px;padding:7px 0;align-items:baseline}
+.review dl div+div{border-top:1px solid #e1ebe8}
+.review dd{overflow-wrap:anywhere;font-weight:700}
+.review dd[dir=ltr]{font:13px/1.55 Consolas,monospace;text-align:right}
+.consent{display:flex;align-items:flex-start;gap:9px;font-size:14px}
+input[type=checkbox]{width:19px;height:19px;margin:3px 0;flex-shrink:0;accent-color:var(--teal)}
+.empty{padding-block:22px}
+.empty p{font-size:14px}
+#qrView canvas{display:block;width:min(100%,288px);height:auto;margin-inline:auto;image-rendering:pixelated}
+footer{padding-bottom:22px;text-align:center}
+#legacy{margin:12px auto 0;max-width:510px}
+#originalTool{font-size:14px;font-weight:700;color:var(--teal);text-underline-offset:3px}
+#legacy small{display:block}
+dialog{width:min(460px,calc(100vw - 24px));border:1px solid var(--line);border-radius:12px;padding:20px;color:var(--ink)}
+dialog::backdrop{background:#142c298a}
+dialog p{margin:8px 0 18px}
+@media(max-width:720px){.columns{grid-template-columns:1fr}.wrap{width:min(100% - 22px,525px)}header .wrap{gap:5px}.brand{gap:6px}.brand img{width:38px;height:38px}.brand strong{font-size:13px}#lock{padding:6px 10px;font-size:13px}main{padding-top:18px}.review dl div{grid-template-columns:84px minmax(0,1fr)}#standby{display:none}.meta{margin-bottom:4px}.actions{gap:5px}.actions button{font-size:13px}}
+@media print{body{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="brand"><img alt="" src="data:image/png;base64,%%LOGO%%"><div><strong>الكرنه</strong><h1>استرجاع كلمة المرور</h1></div></div>
+    <button id="lock" type="button" hidden>قفل الأداة</button>
+  </div>
+</header>
+<main class="wrap">
+  <noscript>يتطلب فتح الأداة تشغيل JavaScript في متصفح حديث.</noscript>
+  <p id="notice" role="alert" tabindex="-1" class="center good">جارٍ تجهيز الأداة المحلية…</p>
+  <section class="card center" id="entry" hidden>
+    <div class="choices" role="group" aria-label="مفتاح الاسترجاع">
+      <button id="useTab" aria-pressed="true">فتح الأداة</button><button id="newTab" aria-pressed="false">إعداد أول مرة</button>
+    </div>
+    <div class="stack" id="unlock">
+      <div><h2>ملف الاسترجاع الخاص</h2><p>افتح ملفك المشفّر بعبارة الحماية. إذا كنت تستخدم الأداة لأول مرة، اختر «إعداد أول مرة».</p></div>
+      <input type="file" id="vault" accept=".akvault,application/json" hidden>
+      <button id="chooseVault"><span id="vaultName" dir="auto">اختيار ملف المفتاح الخاص</span></button>
+      <div class="field"><label for="pass">عبارة الحماية</label><input type="password" id="pass" autocomplete="off" maxlength="256" spellcheck="false" dir="auto"></div>
+      <button id="open" class="primary">فتح الأداة</button>
+    </div>
+    <div class="stack" id="new" hidden>
+      <div><h2>إنشاء مفتاح الاسترجاع</h2><p>ينشئ المتصفح مفاتيح استرجاع مستقلة على هذا الجهاز. لا تحتاج إلى ملف التفعيل أو مفاتيحه.</p></div>
+      <p class="warning">لا تنشئ مفاتيح جديدة إذا كنت قد ربطت البرنامج بمفتاح سابق. المفاتيح الجديدة لا تفتح الطلبات السابقة.</p>
+      <div class="field"><label for="newPass">عبارة حماية جديدة</label><input type="password" id="newPass" autocomplete="new-password" maxlength="256" spellcheck="false" dir="auto"><small>استخدم 12 حرفًا على الأقل واحفظ العبارة في مكان آمن منفصل.</small></div>
+      <div class="field"><label for="repeat">تأكيد العبارة</label><input type="password" id="repeat" autocomplete="new-password" maxlength="256" spellcheck="false" dir="auto"></div>
+      <button class="primary" id="generate">إنشاء الملف الخاص وحفظه</button>
+      <small>احتفظ بنسخة احتياطية من الملف الخاص ولا تشاركه. ستفتح الملف بعد حفظه لتصدير الجزء العام فقط.</small>
+    </div>
+    <div class="stack" id="generated" hidden>
+      <h2>تحقق من الملف الخاص</h2>
+      <p>اختر الملف الذي حفظته وافتحه بعبارة الحماية. ستتمكن بعدها من تنزيل ملف الربط العام وإرساله لمطوّر البرنامج.</p>
+      <strong class="keyfile" id="savedName" dir="ltr"></strong>
+      <button id="readBack" class="primary">اختيار الملف المحفوظ وفتحه</button>
+      <button id="saveAgain">تنزيل الملف نفسه مجددًا</button>
+      <small>لا تشارك ملف <bdi dir="ltr">PRIVATE</bdi> أو عبارة الحماية مع أي شخص.</small>
+    </div>
+  </section>
+  <section id="workspace" hidden>
+    <div class="row split meta">
+      <div><strong>مفتاح الاسترجاع</strong> &nbsp;<bdi dir="ltr" id="fingerprint" class="keyfile"></bdi></div>
+      <button id="public">تنزيل ملف الربط العام</button>
+    </div>
+    <p class="good" id="setupTip" hidden>تم فتح المفتاح. أرسل للمطوّر ملف <bdi>PUBLIC</bdi> فقط لربطه بإصدار الكرنه قبل استقبال الطلبات.</p>
+    <div class="columns">
+      <div class="stack card">
+        <div class="row split"><h2 id="requestHeading">طلب العميل</h2><button id="reset">طلب جديد</button></div>
+        <div class="field">
+          <label for="request">نص الطلب</label>
+          <textarea id="request" rows="5" dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off" maxlength="8192" placeholder="الصق رمز الطلب هنا"></textarea>
+        </div>
+        <div class="row actions">
+          <button id="chooseText">استيراد ملف</button><input type="file" hidden accept=".txt,text/plain" id="textFile">
+          <button id="chooseImage">قراءة صورة QR</button><input type="file" hidden accept="image/jpeg,image/png,image/webp" id="image">
+        </div>
+        <button id="inspect" class="primary">قراءة الطلب</button>
+        <small>يمكنك نسخ النص من رسالة العميل أو اختيار صورة واضحة للمربع كاملًا. لا ترفع ملف الترخيص.</small>
+      </div>
+      <div class="card">
+        <div class="empty stack" id="standby">
+          <h2>مراجعة الطلب</h2>
+          <p>ستظهر هنا بيانات المتجر والجهاز والحساب المطلوب بعد فك تشفير الطلب.</p>
+          <p>تحقّق من هوية المالك عبر رقم التواصل المسجّل لديك قبل إصدار الرد.</p>
+        </div>
+        <div id="review" class="stack" hidden>
+          <h2 tabindex="-1" id="reviewHeading">مراجعة الطلب</h2>
+          <div class="review">
+            <dl>
+              <div><dt>المتجر</dt><dd dir="auto" id="storeName"></dd></div>
+              <div><dt>اسم الدخول</dt><dd dir="auto" id="username"></dd></div>
+              <div><dt>رقم الحساب</dt><dd dir="ltr" id="userId"></dd></div>
+              <div><dt>رمز الجهاز</dt><dd dir="ltr" id="deviceId"></dd></div>
+              <div><dt>رقم الترخيص</dt><dd dir="ltr" id="licenseId"></dd></div>
+              <div><dt>رقم المتجر</dt><dd dir="ltr" id="storeId"></dd></div>
+              <div><dt>انتهاء الطلب</dt><dd id="expiry"></dd></div>
+            </dl>
+          </div>
+          <label class="consent"><input type="checkbox" id="verified"><span>تحقّقت من المالك عبر وسيلة التواصل المسجّلة وطابقت بيانات المتجر والجهاز والترخيص والحساب.</span></label>
+          <button id="issue" class="primary" disabled>إصدار رمز الاسترجاع</button>
+        </div>
+        <div class="stack" id="result" hidden>
+          <h2 tabindex="-1" id="resultHeading">رمز الاسترجاع</h2>
+          <p id="recipient"></p>
+          <div class="field"><textarea id="response" aria-label="نص الرد" readonly rows="3" dir="ltr" autocomplete="off" spellcheck="false"></textarea></div>
+          <div class="actions row">
+            <button id="copy" class="primary">نسخ الرمز</button>
+            <button id="download">حفظ كملف</button>
+            <button id="showQr" aria-expanded="false" aria-controls="qrView">عرض QR</button>
+          </div>
+          <div id="qrView" hidden><div id="qrImage"></div><button id="saveImage">حفظ صورة QR</button></div>
+          <small>أرسل الرمز للمالك وحده. يتيح له تعيين كلمة مرور جديدة لهذا الطلب مرة واحدة.</small>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="wrap">
+  <small>تعمل الأداة دون إنترنت. تُقفل تلقائيًا بعد خمس دقائق من عدم الاستخدام.</small>
+  <div id="legacy" hidden>
+    <a id="originalTool" target="_blank" rel="noopener noreferrer">أداة التفعيل الأصلية</a>
+    <small>يفتح الرابط ملفك المحلي في تبويب مستقل. ضع أداتي التفعيل والاسترجاع في مجلد التنزيلات نفسه.</small>
+  </div>
+</footer>
+<pre hidden>%%LICENSES%%</pre>
+%%QR%%
+<script>
+"use strict";
+(() => {
+const protocol = %%PROTOCOL%%;
+const $ = id=>document.getElementById(id);
+const show = (id,visible)=>{$(id).hidden=!visible};
+const ids=["storeName","username","deviceId","storeId","userId","licenseId"];
+let generation=0, active=null, saved=null, selected=null, review=null, busy=false, timer;
+const feedback=(msg="",error=false)=>{
+  $("notice").textContent=msg;
+  $("notice").dataset.error=error?"yes":"no";
+  show("notice",!!msg);
+  if(msg)$("notice").scrollIntoView({block:"nearest"});
+};
+const later=()=>{
+  clearTimeout(timer);
+  timer=setTimeout(()=>{lock();feedback("قُفلت الأداة بعد خمس دقائق من عدم الاستخدام.")},300000);
+};
+const run=async (button,work,errorMessage)=>{
+  if(busy)return;
+  busy=true;
+  const turn=generation, current=()=>generation===turn;
+  feedback();
+  const old=$(button).textContent;
+  $(button).disabled=true;
+  $(button).textContent="لحظة من فضلك…";
+  try{await work(current)}
+  catch{if(current())feedback(errorMessage,true)}
+  finally{
+    busy=false;
+    $(button).textContent=old;
+    $(button).disabled=button==="issue"?!review||!$("verified").checked:false;
+  }
+};
+function download(data,filename,mime){
+  const blob=data instanceof Blob?data:new Blob([data],{type:mime});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download=filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),15000);
+}
+const fileTag=async config=>{
+  const bytes=new TextEncoder().encode(JSON.stringify(config));
+  const hash=await crypto.subtle.digest("SHA-256",bytes);
+  return Array.from(new Uint8Array(hash).slice(0,8),n=>n.toString(16).padStart(2,"0")).join("").toUpperCase();
+};
+function clearResponse(){
+  review=null;
+  show("standby",true);show("review",false);show("result",false);show("qrView",false);
+  for(const id of [...ids,"expiry","recipient"])$(id).textContent="";
+  $("response").value="";
+  $("verified").checked=false;
+  $("issue").disabled=true;
+  $("qrImage").replaceChildren();
+  $("showQr").textContent="عرض QR";
+  $("showQr").setAttribute("aria-expanded","false");
+}
+function reset(){
+  generation++;
+  clearResponse();
+  $("request").value="";
+  $("textFile").value=$("image").value="";
+  feedback();
+}
+function clearInputs(){
+  $("pass").value=$("newPass").value=$("repeat").value="";
+  selected=null;$("vault").value="";
+  $("vaultName").textContent="اختيار ملف المفتاح الخاص";
+}
+function tab(name){
+  generation++;
+  clearInputs();
+  show("unlock",name==="unlock");show("new",name==="new");show("generated",name==="generated");
+  $("useTab").setAttribute("aria-pressed",String(name==="unlock"));
+  $("newTab").setAttribute("aria-pressed",String(name!=="unlock"));
+  document.querySelector(".choices").hidden=name==="generated";
+  feedback();
+}
+function lock(){
+  clearTimeout(timer);
+  active=null;saved=null;
+  $("savedName").textContent=$("fingerprint").textContent="";
+  reset();tab("unlock");
+  show("workspace",false);show("entry",true);show("lock",false);show("setupTip",false);
+}
+function action(id,f){$(id).addEventListener("click",f)}
+action("lock",lock);
+action("useTab",()=>tab("unlock"));
+action("newTab",()=>tab("new"));
+action("generate",()=>{
+  const pass=$("newPass").value;
+  if([...pass.trim()].length<12)return feedback("اكتب عبارة حماية من 12 حرفًا على الأقل.",true);
+  if(pass!==$("repeat").value)return feedback("عبارتا الحماية غير متطابقتين.",true);
+  clearInputs();
+  run("generate",async current=>{
+    const keys=await protocol.generateKeys();
+    const tag=await fileTag(keys.publicConfig);
+    const encrypted=await protocol.lockKeys(keys.privateConfig,pass);
+    if(!current())return;
+    saved={text:encrypted,tag,name:"AlKarna-Recovery-PRIVATE-"+tag+".akvault"};
+    tab("generated");
+    $("savedName").textContent=saved.name;
+    show("lock",true);
+    download(saved.text,saved.name,"application/octet-stream");
+  },"تعذّر إنشاء الملف. تأكد من أنك تستخدم متصفحًا حديثًا.");
+});
+action("saveAgain",()=>{if(saved)download(saved.text,saved.name,"application/octet-stream")});
+action("readBack",()=>{$("vault").value="";$("vault").click()});
+action("chooseVault",()=>{$("vault").value="";$("vault").click()});
+$("vault").onchange=()=>{
+  const file=$("vault").files[0];
+  if(!file||busy)return;
+  if(file.size>16384||file.size===0||!file.name.toLowerCase().endsWith(".akvault")){
+    return feedback("اختر الملف الخاص بامتداد akvault.",true);
+  }
+  tab("unlock");selected=file;
+  $("vaultName").textContent=file.name;
+  $("pass").focus();
+};
+action("open",()=>{
+  if(!selected)return feedback("اختر ملف المفتاح الخاص أولًا.",true);
+  const file=selected,pass=$("pass").value;
+  $("pass").value="";
+  if(!pass)return feedback("أدخل عبارة الحماية الخاصة بالملف.",true);
+  run("open",async current=>{
+    const keys=await protocol.unlockKeys(await file.text(),pass);
+    const pub=await protocol.publicFromPrivate(keys);
+    const tag=await fileTag(pub);
+    if(!current())return;
+    if(saved&&tag!==saved.tag){
+      feedback("هذا ملف آخر. افتح الملف الذي حفظته للتو، أو اقفل الأداة للبدء من جديد.",true);
+      return;
+    }
+    const first=!!saved;
+    active={keys,pub,tag};saved=null;
+    clearInputs();
+    $("savedName").textContent="";
+    $("fingerprint").textContent=tag;
+    show("entry",false);show("lock",true);show("workspace",true);show("setupTip",first);
+    later();
+    if(!first)$("request").focus();
+  },"تعذّر فتح الملف. تحقّق من عبارة الحماية والملف الخاص.");
+});
+for(const [key,button] of [["pass","open"],["repeat","generate"]]){
+  $(key).onkeydown=e=>{if(e.key==="Enter")$(button).click()};
+}
+action("public",()=>{
+  if(!active)return;
+  // Always derive this allow-listed projection independently of the encrypted file.
+  const {encryption,verification}=active.pub;
+  const point=({x,y})=>({kty:"EC",crv:"P-256",x,y});
+  const text=JSON.stringify({version:1,encryption:point(encryption),verification:point(verification)},null,2);
+  download(text,"AlKarna-Recovery-PUBLIC-"+active.tag+".json","application/json");
+  feedback("هذا هو الملف العام الذي يمكنك إرساله للمطوّر. احتفظ بالملف الخاص وعبارة الحماية لديك.");
+});
+action("reset",()=>{reset();$("request").focus()});
+$("request").oninput=()=>{generation++;feedback();clearResponse()};
+action("chooseText",()=>$("textFile").click());
+action("chooseImage",()=>$("image").click());
+const canonical=s=>s.replace(/\s/g,"");
+const fmt=new Intl.DateTimeFormat("ar-u-nu-latn",{dateStyle:"medium",timeStyle:"short"});
+async function inspect(s,current){
+  if(!active||!current())return;
+  clearResponse();
+  const request=canonical(s);
+  if(!request.startsWith("AKQ1.")||s.length>8192)throw Error();
+  const fields=await protocol.openRequest(request,active.keys);
+  if(!current())return;
+  if(ids.some(id=>typeof fields[id]!=="string"||/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/u.test(fields[id])))throw Error();
+  review={request,expires:fields.expires};
+  $("request").value=request;
+  $("request").scrollTop=0;
+  for(const id of ids)$(id).textContent=fields[id];
+  $("expiry").textContent=fmt.format(new Date(fields.expires));
+  show("standby",false);show("review",true);
+  $("reviewHeading").focus();
+}
+const invalid="تعذّرت قراءة الطلب. تأكد من اكتمال الرمز ومطابقة المفتاح وصلاحية الطلب.";
+action("inspect",()=>run("inspect",current=>inspect($("request").value,current),invalid));
+for(const source of ["image","textFile"]){
+  $(source).onchange=()=>{
+    const file=$(source).files[0];$(source).value="";
+    if(!active||!file||busy)return;
+    reset();
+    const image=source==="image";
+    run("inspect",async current=>{
+      if(!image&&(file.size>8192||!file.name.toLowerCase().endsWith(".txt")))throw Error();
+      const token=image?await window.AlkarnaQR.read(file):await file.text();
+      if(!current())return;
+      if(!token.trim().startsWith("AKQ1."))throw Error();
+      $("request").value=token;
+      await inspect(token,current);
+    },image?"اختر صورة واضحة لرمز طلب ساري يطابق هذا المفتاح.":invalid);
+  };
+}
+$("verified").onchange=()=>{$("issue").disabled=busy||!$("verified").checked||!review};
+action("issue",()=>{
+  if(!active||!review||!$("verified").checked)return;
+  const request=review.request;
+  if(request!==canonical($("request").value))return clearResponse();
+  run("issue",async current=>{
+    const answer=await protocol.signResponse(request,active.keys);
+    if(!current()||!review||!$("verified").checked||review.expires<=Date.now())return;
+    $("recipient").textContent=$("storeName").textContent+" · "+$("username").textContent;
+    $("response").value=answer;
+    show("review",false);show("result",true);
+    $("verified").checked=false;
+    $("resultHeading").focus();
+  },"تعذّر إصدار الرمز. تحقق من صلاحية الطلب.");
+});
+action("copy",async()=>{
+  const value=$("response").value;
+  if(!active||!value)return;
+  try{await navigator.clipboard.writeText(value);if(active)feedback("نُسخ رمز الاسترجاع.")}
+  catch{if(active){$("response").focus();$("response").select();feedback("حدّدت الرمز. اختر «نسخ» من قائمة النص.")}}
+});
+action("download",()=>{if(active&&$("response").value)download($("response").value,"AlKarna-Response.txt","text/plain;charset=utf-8")});
+action("showQr",()=>{
+  if(!active||!$("response").value)return;
+  const open=$("qrView").hidden;
+  if(open){
+    try{$("qrImage").replaceChildren(window.AlkarnaQR.render($("response").value))}
+    catch{return feedback("تعذّر عرض QR. انسخ الرمز أو احفظه كملف.",true)}
+  }
+  show("qrView",open);
+  $("showQr").setAttribute("aria-expanded",String(open));
+  $("showQr").textContent=open?"إخفاء QR":"عرض QR";
+});
+action("saveImage",()=>{
+  const canvas=$("qrImage").querySelector("canvas");
+  if(!canvas||!active)return;
+  const n=generation;
+  canvas.toBlob(blob=>{if(blob&&n===generation)download(blob,"AlKarna-Response.png","image/png")},"image/png");
+});
+setInterval(()=>{
+  if(review&&review.expires<=Date.now()){reset();feedback("انتهت صلاحية الطلب. اطلب رمزًا جديدًا من العميل.",true)}
+},1000);
+for(const name of ["pointerdown","keydown","input"])document.addEventListener(name,later,{passive:true});
+window.addEventListener("pagehide",lock);
+if(location.protocol==="file:"){
+  $("originalTool").setAttribute("href","./AlKarna-License-Tool%20(4).html");
+  $("originalTool").addEventListener("click",lock);
+  show("legacy",true);
+}
+if(!window.crypto?.subtle||!window.isSecureContext)feedback("افتح الملف مباشرة باستخدام إصدار حديث من Chrome أو Edge.",true);
+else lock();
+})();
+</script>
+</body>
+</html>

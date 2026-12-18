@@ -9,11 +9,16 @@ export async function POST(request: Request) {
   const password = data.get("password"), username = data.get("username");
   if (typeof password !== "string" || typeof username !== "string") return clientLogin ? Response.json({ok:false,field:"username",error:"اسم المستخدم غير صحيح"},{status:401}) : Response.redirect(new URL("/login?error=1", request.url),303);
   const normalized=normalizeUsername(username);
-  const user=await (await getDatabase()).collection("users").findOne({usernameNormalized:normalized,isActive:true});
-  if(!user) return clientLogin ? Response.json({ok:false,field:"username",error:"اسم المستخدم غير صحيح"},{status:401}) : Response.redirect(new URL("/login?error=1",request.url),303);
+  // An inactive local name is still reserved. Never suggest sending its credentials online.
+  const user=await (await getDatabase()).collection("users").findOne({usernameNormalized:normalized});
+  if(!user||user.isActive!==true) {
+    if(!clientLogin)return Response.redirect(new URL("/login?error=1",request.url),303);
+    const offerStore=!user&&normalized!==""&&normalized!=="0000"&&password!==""&&request.headers.get("x-alkarna-store-candidate")==="1";
+    return Response.json({ok:false,field:"username",error:"اسم المستخدم غير صحيح",...(offerStore?{storeCandidate:true}:{})},{status:401});
+  }
   if(!verifyPasswordHash(password,String(user.passwordHash??""))) return clientLogin ? Response.json({ok:false,field:"password",error:"كلمة المرور غير صحيحة"},{status:401}) : Response.redirect(new URL("/login?error=1",request.url),303);
   const principal=user.owner===true?{principalType:"owner" as const}:{principalType:"user" as const,userId:String(user.id)};
-  const cookie=`${SESSION_COOKIE}=${createSession(principal)}; ${sessionCookieOptions}`;
+  const cookie=`${SESSION_COOKIE}=${createSession({...principal,recoveryEpoch:typeof user.recoveryEpoch==="string"?user.recoveryEpoch:undefined})}; ${sessionCookieOptions}`;
   await activityNotice(await getDatabase(),{type:user.owner===true?"owner":"user",id:user.owner===true?"owner":String(user.id),name:String(user.name??user.username)},"session.login","session",String(user.id),null,{id:String(user.id),username:String(user.username),name:String(user.name??user.username)});
   if(clientLogin)return Response.json({ok:true},{headers:{"Set-Cookie":cookie}});
   return new Response(null,{status:303,headers:{Location:"/","Set-Cookie":cookie}});

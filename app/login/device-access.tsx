@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { RecoveryEnrollment } from "./recovery-enrollment";
 import { useI18n } from "../i18n/provider";
 import { translateApiError } from "../i18n/api-errors";
 import { isDeviceInfo, request, type DeviceInfo, type Reply } from "./device-request";
@@ -197,6 +198,9 @@ export function MirrorSync(){
   </aside>;
 }
 export function ManagerConnection(){
+  return <><StoreConnection/><RecoveryEnrollment/></>;
+}
+function StoreConnection(){
   const {info,failed,retry}=useAccess(windowAvailable()),remote=useRemoteLogin(),t=useLabels();
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
   if(failed)return <button type="button" className="soft" onClick={retry}>{t("إعادة تحميل إعدادات الربط","Recharger les paramètres de connexion")}</button>;

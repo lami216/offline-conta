@@ -1,5 +1,5 @@
 import { createHash,randomBytes,timingSafeEqual } from "node:crypto";
-import { normalizeUsername,hashPassword,verifyPasswordHash, type Principal } from "./auth.ts";
+import { normalizeUsername,hashPassword, type Principal } from "./auth.ts";
 import { getDeviceId, getLicenseStatus, type LicenseInfo } from "./license.ts";
 import { activityNotice } from "./activity.ts";
 import { transferState, type SqliteDatabase } from "./sqlite.ts";
@@ -39,7 +39,7 @@ function pending(db:SqliteDatabase){
 }
 async function authority(db:SqliteDatabase){
   const value=(db.native.prepare("SELECT public_json FROM recovery_authority WHERE id=1").get() as {public_json:string}|undefined)?.public_json;
-  return value?normalizePublicConfig(value):recoveryAuthority?normalizePublicConfig(recoveryAuthority):null;
+  return normalizePublicConfig(value??recoveryAuthority);
 }
 function bind(license:LicenseInfo,user:Input,request:string,config:RecoveryPublicConfig){
   return digest(JSON.stringify([license.deviceId,license.storeId,license.licenseId,user.id,user.usernameNormalized,
@@ -69,15 +69,8 @@ async function enrollment(db:SqliteDatabase,b:Input,principal:Principal|null){
     ensure(db);
     const config=await authority(db);
     if(b.action==="authority-info")return reply({configured:!!config,fingerprint:config?shortId(config):null});
-    if(config)return fail("setup",409);
-    if(limited("enroll",5))return fail("limited",429);
-    if(!verifyPasswordHash(text(b.password,1024),String(user.passwordHash)))return fail("invalid",403);
-    const cfg=await normalizePublicConfig(b.publicConfig);
-    if(b.fingerprint!==shortId(cfg))return fail("invalid");
-    db.native.prepare("INSERT INTO recovery_authority(id,public_json) VALUES(1,?)").run(JSON.stringify(cfg));
-    await activityNotice(db,{type:"system",name:"إعداد استرجاع كلمة المرور"},"recovery.enroll","user",id,null,
-      {id,username:user.username},shortId(cfg));
-    return reply({ok:true,fingerprint:shortId(cfg)});
+    // A stored legacy authority cannot be replaced by a password reset request.
+    return fail("setup",409);
   });
 }
 async function online(b:Input){

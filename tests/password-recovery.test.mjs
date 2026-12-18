@@ -3,7 +3,15 @@ import assert from "node:assert/strict";
 import {createHash,randomBytes} from "node:crypto";
 import {join} from "node:path";
 import {sqliteHarness} from "./sqlite-harness.mjs";
-import {openRequest,generateKeys,signResponse} from "../lib/recovery-protocol.mjs";
+import {createRequest,openRequest,generateKeys,normalizePublicConfig,signResponse} from "../lib/recovery-protocol.mjs";
+import {recoveryAuthority} from "../lib/recovery-authority.ts";
+
+const fingerprintOf=config=>createHash("sha256").update(JSON.stringify(config)).digest("hex").slice(0,16).toUpperCase();
+function previousEnrollment(db,publicConfig){
+  // An installation upgraded from 0.1.34 may already trust its own operator.
+  db.native.exec("CREATE TABLE IF NOT EXISTS recovery_authority(id INTEGER PRIMARY KEY CHECK(id=1), public_json TEXT NOT NULL)");
+  db.native.prepare("INSERT INTO recovery_authority(id,public_json) VALUES(1,?)").run(JSON.stringify(publicConfig));
+}
 
 async function scenario(t,isOwner=false){
   const h=await sqliteHarness();
@@ -44,7 +52,7 @@ async function scenario(t,isOwner=false){
     const obj=await response.json();assert.equal(response.status,expected,data.action+" "+(obj.error||""));return obj;
   };
   const {privateConfig,publicConfig}=await generateKeys();
-  const fingerprint=createHash("sha256").update(JSON.stringify(publicConfig)).digest("hex").slice(0,16).toUpperCase();
+  const fingerprint=fingerprintOf(publicConfig);
   const setup={action:"enroll",publicConfig,password,fingerprint};
   const authorize=async (username="Test")=>{
     const {requestText}=await call({action:"offline-request",username});
@@ -54,17 +62,37 @@ async function scenario(t,isOwner=false){
   };
   return {h,invoke,call,cookie,other,user,owner,users,setup,privateConfig,authorize,headers,origin,login,auth,readInstalledLicense,license};
 }
-for(const isOwner of [true,false])test((isOwner?"owner":"legacy admin")+": public enrollment and one-time recovery preserve local license, history, accounts and permissions",async t=>{
-  const {h,invoke,call,cookie,other,user,owner,users,setup,privateConfig,authorize,headers,origin,login,auth,readInstalledLicense,license}=await scenario(t,isOwner);
-  assert.equal((await call({action:"info"})).offlineSetup,true);
+test("the built-in recovery authority is ready on first use and cannot be replaced or impersonated",async t=>{
+  const {h,invoke,call,cookie,other,owner,users,setup,privateConfig,readInstalledLicense,license}=await scenario(t,true);
+  const pinned=await normalizePublicConfig(recoveryAuthority);
+  const initial=await call({action:"info"});
+  assert.equal(initial.offline,true);
+  assert.notEqual(initial.offlineSetup,true);
+  const details=()=>call({action:"authority-info"},200,cookie);
+  assert.equal((await details()).configured,true);
+  assert.equal((await details()).fingerprint,fingerprintOf(pinned));
+  const {requestText,expires}=await call({action:"offline-request",username:owner.username});
+  assert.match(requestText,/^AKQ1\./);
+  await assert.rejects(openRequest(requestText,privateConfig));
   assert.equal((await invoke(setup,cookie,{origin:"https://untrusted.invalid"})).status,403);
   await call(setup,403);
   await call(setup,403,other);
-  if(isOwner){
-    await call({...setup,password:"wrong"},403,cookie);
-    await call({...setup,publicConfig:privateConfig},400,cookie);
-  }
-  await call(setup,200,cookie);
+  await call(setup,409,cookie);
+  assert.equal((await details()).fingerprint,fingerprintOf(pinned));
+  const otherRequest=await createRequest({deviceId:process.env.ALKARNA_TEST_DEVICE_ID,licenseId:"license1",
+    storeId:"shop1",storeName:"متجر افتراضي",userId:owner.id,username:owner.username,expires},setup.publicConfig);
+  const responseText=await signResponse(otherRequest,privateConfig);
+  await call({action:"offline-verify",responseText,publicConfig:setup.publicConfig},403);
+  await call({action:"offline-reset",grant:"invalid",newPassword:"rejected"},403);
+  assert.deepEqual((await call({action:"info"})).active,{requestText,expires});
+  assert.equal(h.db.native.prepare("SELECT proof FROM recovery_pending WHERE id=1").get().proof,null);
+  assert.equal((await users.findOne({id:owner.id})).passwordHash,owner.passwordHash);
+  assert.equal(await readInstalledLicense(),license);
+});
+for(const isOwner of [true,false])test((isOwner?"owner":"legacy admin")+": pre-existing enrollment and one-time recovery preserve local license, history, accounts and permissions",async t=>{
+  const {h,invoke,call,cookie,other,user,owner,users,setup,privateConfig,authorize,headers,origin,login,auth,readInstalledLicense,license}=await scenario(t,isOwner);
+  previousEnrollment(h.db,setup.publicConfig);
+  assert.equal((await call({action:"authority-info"},200,cookie)).fingerprint,setup.fingerprint);
   await call(setup,409,cookie);
   const {grant,requestText,responseText}=await authorize();
   const fields=await openRequest(requestText,privateConfig);
@@ -99,8 +127,8 @@ for(const isOwner of [true,false])test((isOwner?"owner":"legacy admin")+": publi
   assert.ok(audit.includes("passwordChanged"));
 });
 test("a newer request, account change or timeout invalidates the previous proof",async t=>{
-  const {h,call,cookie,setup,authorize,users}=await scenario(t);
-  await call(setup,200,cookie);
+  const {h,call,setup,authorize,users}=await scenario(t);
+  previousEnrollment(h.db,setup.publicConfig);
   const a=await authorize(),b=await authorize();
   const complete=grant=>call({action:"offline-reset",grant,newPassword:"different"},403);
   await complete(a.grant);

@@ -68,7 +68,7 @@ async function connectCdp(url) {
   });
   const call = (method, params = {}) => new Promise((resolve, reject) => {
     const id = ++sequence;
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error("CDP timeout " + method)); }, 20000);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error("CDP timeout " + method)); }, 60000);
     pending.set(id, { resolve, reject, timer });
     socket.send(JSON.stringify({ id, method, params }));
   });
@@ -219,10 +219,23 @@ async function main() {
     "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--user-data-dir=" + path.join(profile, "chrome"), "about:blank"],
   { windowsHide: true, stdio: "ignore" });
   const portFile = path.join(profile, "chrome", "DevToolsActivePort");
-  await until(() => fs.existsSync(portFile), "Chrome debugging port");
-  const port = fs.readFileSync(portFile, "utf8").split(/\r?\n/)[0];
-  const targets = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json();
-  cdp = await connectCdp(targets.find(target => target.type === "page").webSocketDebuggerUrl);
+  // A Windows runner may create the directory and port file before Chrome
+  // has finished writing it or registered its first page.
+  let initialPage;
+  await until(async () => {
+    if (chrome.exitCode !== null) throw new Error("Chrome exited during startup: " + chrome.exitCode);
+    if (!fs.existsSync(portFile)) return false;
+    try {
+      const port = Number(fs.readFileSync(portFile, "utf8").split(/\r?\n/)[0]);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+      const response = await fetch("http://127.0.0.1:" + port + "/json/list", {signal: AbortSignal.timeout(2500)});
+      if (!response.ok) return false;
+      const targets = await response.json();
+      initialPage = targets.find(target => target.type === "page")?.webSocketDebuggerUrl;
+      return Boolean(initialPage);
+    } catch { return false; }
+  }, "Chrome startup and first tab", 75000);
+  cdp = await connectCdp(initialPage);
   await cdp.call("Page.enable");
   await cdp.call("Runtime.enable");
   await cdp.call("Network.enable");

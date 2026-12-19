@@ -2191,16 +2191,7 @@ const reportColumns = (type: ReportType, productId: string, groupBy: string, fin
     ["balanceAfter", tr("الرصيد بعد"), "money"],
     ["paymentMethod", tr("وسيلة الدفع"), "text"],
   ],
- financial: [
-    ["occurredAt", tr("التاريخ"), "date"],
-    ["paymentMethod", tr("وسيلة الدفع"), "text"],
-    ["movementType", tr("نوع العملية"), "text"],
-    ["balanceBefore", tr("الرصيد قبل"), "money"],
-    ["balanceChange", tr("التغيير"), "money"],
-    ["balanceAfter", tr("الرصيد بعد"), "money"],
-    ["party", tr("الطرف"), "text"],
-    ["documentNumber", tr("المستند"), "text"],
-  ],
+ financial:[["occurredAt",tr("التاريخ"),"date"],["paymentMethod",tr("وسيلة الدفع"),"text"],["movementType",tr("نوع العملية"),"text"],["balanceBefore",tr("الرصيد قبل"),"money"],["balanceChange",tr("التغيير"),"money"],["balanceAfter",tr("الرصيد بعد"),"money"],["party",tr("الطرف"),"text"],["documentNumber",tr("المستند"),"text"]],
  expenses:[["occurredAt",tr("التاريخ"),"date"],["title",tr("عنوان المصروف"),"text"],["expenseCategory",tr("فئة المصروف"),"text"],["expenseCategoryKind",tr("نوع الفئة"),"text"],["paymentMethod",tr("وسيلة الدفع"),"text"],["total",tr("المبلغ"),"money"],["number",tr("المستند"),"number"]],
 } as Record<ReportType,Array<[string,string,TableValueType]>>)[type];
 // Legacy stock rows can appear in the unfiltered audit view but are not selectable.

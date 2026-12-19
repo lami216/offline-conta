@@ -11,7 +11,7 @@ import { readApiResponse } from "./api-response";
 import { documentKindLabel, type DocumentKind } from "./domain";
 import { localBusinessDay } from "./history-filters";
 import { translateApiError } from "./i18n/api-errors";
-import { formatAccountingMoney, formatAccountingNumber } from "./i18n/formatting";
+import { formatAccountingMoney, formatAccountingNumber, formatInvoiceDayLabel } from "./i18n/formatting";
 import { useI18n } from "./i18n/provider";
 import type { MessageKey } from "./i18n/messages";
 import { printPreparedReport, saveExcelFile, savePreparedReportPdf } from "./printing";
@@ -165,7 +165,7 @@ export default function ActivityReport({ canExport, openDocument, outputDialog }
       ? formatAccountingMoney(locale, value, { maximumFractionDigits: 6 })
       : formatAccountingNumber(locale, value, { maximumFractionDigits: 6 });
     if (key === "occurredAt" && typeof value === "string") return actualTimestamp(value);
-    if (key === "businessDate" && typeof value === "string") return displayActivityDay(value);
+    if (key === "businessDate" && typeof value === "string" && validInvoiceDay(value)) return formatInvoiceDayLabel(locale, value);
     if (Array.isArray(value)) return value.map(item => fieldValue(key, item)).join("\n");
     if (typeof value === "object" && value) {
       return Object.entries(value).filter(([name]) => !presentationMetadata.has(name) && name !== "productId")
@@ -197,12 +197,14 @@ export default function ActivityReport({ canExport, openDocument, outputDialog }
     const after = validInvoiceDay(primary?.after?.businessDate);
     let date: string | undefined;
     if ((row.action === "sale.update" || row.action === "purchase.update") && before && after && before !== after) {
-      date = [t("invoice.accountingDate"), t("قبل"), displayActivityDay(before), "·", t("بعد"), displayActivityDay(after)].join(" ");
+      date = [t("invoice.accountingDate"), t("قبل") + "  " + formatInvoiceDayLabel(locale, before),
+        t("بعد") + "  " + formatInvoiceDayLabel(locale, after)].join("\n");
     } else if ((row.action === "sale.post" || row.action === "purchase.post") && after) {
-      date = t("invoice.accountingDate") + " " + displayActivityDay(after);
+      date = t("invoice.accountingDate") + " " + formatInvoiceDayLabel(locale, after);
     }
-    return [...new Set([date, row.reason, values?.note, values?.title, values?.partyName, values?.employeeName, name]
+    const description = [...new Set([row.reason, values?.note, values?.title, values?.partyName, values?.employeeName, name]
       .filter((value): value is string => typeof value === "string" && value.trim().length > 0))].join(" · ");
+    return [date, description].filter(Boolean).join("\n");
   }
   function cells(row: ActivityRow) {
     return [actualTimestamp(row.recordedAt), activityLabel(row.action), row.entityType === "session" ? "—" : row.reference || "—", actorLabel(row.actor), summary(row) || (row.entityType === "session" ? "—" : entityLabel(row))];

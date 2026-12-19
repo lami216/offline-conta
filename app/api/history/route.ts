@@ -69,6 +69,8 @@ export async function GET(request:Request){
      return (!from || day >= from.slice(0, 10)) && (!to || day <= to.slice(0, 10)) &&
        (!search || [...documentReferenceSearchValues(document), document.partyName, document.title, document.note, document.warehouseName, ...(Array.isArray(document.lines) ? document.lines : []).map(line => line?.description), document.kind, document.status].join(" ").toLocaleLowerCase().includes(search));
    });
+   // Sort before paging. Within the same accounting day keep the original time and id order.
+   visible.sort((a,b) => invoiceEffectiveDay(b).localeCompare(invoiceEffectiveDay(a)));
    const total=visible.length,rows=visible.slice((page-1)*pageSize,page*pageSize);
    const missingNotes = rows.filter(financialDocumentNeedsLegacyNote);
    const missingNoteIds = missingNotes.map(row => String(row.id ?? row._id ?? "")).filter(Boolean);

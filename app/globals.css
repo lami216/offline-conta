@@ -3081,6 +3081,8 @@ html[dir="rtl"] .name-cell:has(> .product-name-hover) {
 .activity-table th:nth-child(4) { width:14%; }
 .activity-results .activity-table th:last-child { width:12%; }
 .activity-table td { white-space:normal; overflow-wrap:anywhere; }
+.activity-table td:nth-child(5) bdi { display:block; white-space:pre-line; line-height:1.55; text-align:start; }
+.activity-table tr { break-inside:avoid; }
 .activity-time-cell time { display:inline-block; font-variant-numeric:tabular-nums; overflow-wrap:normal; }
 .activity-reference-cell bdi { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .activity-table td .soft { font-size:11px; padding:3px 5px; min-height:26px; }
@@ -3112,6 +3114,10 @@ html[dir="rtl"] .name-cell:has(> .product-name-hover) {
 .activity-change-list dd { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:5px; }
 .activity-change-list dd small { display:block; font-weight:400; }
 .activity-change-arrow { color:var(--text-muted); }
+.activity-change-list dd.activity-date-change { grid-template-columns:1fr; }
+.activity-date-change .activity-change-arrow { display:none; }
+.activity-date-change > span:not(.activity-change-arrow) { display:grid; grid-template-columns:4em 1fr; align-items:baseline; gap:6px; }
+.activity-date-change > span:last-child { color:var(--primary, #204c83); }
 .activity-detail-empty, .activity-detail-reason { font-size:.8rem; color:var(--text-muted); }
 .activity-void-status { display:flex; align-items:baseline; gap:8px; color:#9c292d; background:#fbecec; border-radius:6px; padding:6px 8px; margin-block-end:8px; overflow-wrap:anywhere; }
 .activity-detail > button { margin-block-start:8px; }

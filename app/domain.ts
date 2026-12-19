@@ -416,7 +416,10 @@ export function formatDate(
   value: Date | string | number,
   options: Intl.DateTimeFormatOptions = { day: "2-digit", month: "2-digit", year: "numeric" },
 ) {
+  // An ISO day is a calendar label. Only a timestamp should follow the computer's offset.
+  const calendarDay = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
   return western(new Intl.DateTimeFormat(DISPLAY_LOCALE, {
+    ...(calendarDay ? { timeZone: "UTC" } : {}),
     ...options,
     numberingSystem: "latn",
   }).format(new Date(value)));

@@ -37,7 +37,14 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   const productId = await command({ type: "product.create", name: productName, piecePrice: 25 });
   const dates = { purchase: "2025-10-10", sale: "2025-10-11" }, stored = {};
   const corrected = { purchase: "2025-10-09", sale: "2025-10-12" };
-  const printedDay = day => day.split("-").reverse().join("/");
+  const printedDay = (day, locale = "ar") => new Intl.DateTimeFormat(locale + "-MR-u-nu-latn", {
+    day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
+  }).format(new Date(day));
+  function verifyChange(text, previous, corrected, label) {
+    const lines = text.split("\n");
+    const first = lines.findIndex(line => line.includes(previous));
+    assert(first >= 0 && lines[first + 1]?.includes(corrected), label + " shows previous and corrected days on successive lines");
+  }
   let layouts;
   await evaluate('window.__smokeNotesReadMode=false;window.__smokeSetLocale("ar")');
   for (const kind of ["purchase", "sale"]) {
@@ -61,7 +68,7 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     const started = Date.now();
     await click(workspace + " .checkout-footer button.primary.wide");
     await until(() => evaluate('Boolean(document.querySelector(".app-confirm-actions button.warn"))'), "different accounting date warning");
-    assert((await evaluate('document.querySelector(".app-confirm-dialog").textContent')).includes(dates[kind]));
+    assert((await evaluate('document.querySelector(".app-confirm-dialog").textContent')).includes(printedDay(dates[kind])));
     await click(".app-confirm-actions button.warn");
     await until(async () => {
       stored[kind] = (await database.collection("documents").find({ kind, status: "posted", partyId }).toArray()).find(item => item.lines?.some(line => line.productId === productId));
@@ -89,8 +96,8 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     await fill(dayField, corrected[kind]);
     await click(workspace + " .checkout-footer button.primary.wide");
     await until(() => evaluate('Boolean(document.querySelector(".app-confirm-actions button.warn"))'), kind + " date correction confirmation");
-    const warning = await evaluate('document.querySelector(".app-confirm-dialog").textContent');
-    assert(warning.includes(dates[kind]) && warning.includes(corrected[kind]), "Confirmation identifies both accounting dates");
+    const warning = await evaluate('document.querySelector(".app-confirm-dialog p").innerText');
+    verifyChange(warning, printedDay(dates[kind]), printedDay(corrected[kind]), "Confirmation");
     await screenshot("invoice-date-correction-" + kind + "-ar", 1280);
     await click(".app-confirm-actions button.warn");
     await waitNewDraft();
@@ -178,7 +185,7 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     const selector = '.activity-results tbody [data-activity-action="' + action + '"]';
     const journalRow = `[...document.querySelectorAll(${JSON.stringify(selector)})].find(r => r.children[4]?.textContent.includes(${JSON.stringify(oldDate)}))`;
     await until(() => evaluate(`Boolean(${journalRow})`), action + " row " + oldDate);
-    const summary = await evaluate(`(${journalRow}).children[4].textContent`);
+    const summary = await evaluate(`(${journalRow}).children[4].innerText`);
     await evaluate(`(${journalRow}).querySelector("button").click()`);
     await until(() => evaluate('Boolean(document.querySelector("dialog.activity-detail[open]"))'), action + " detail");
     return summary;
@@ -194,9 +201,10 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   for (const kind of ["purchase","sale"]) {
     const oldDay = printedDay(dates[kind]), newDay = printedDay(corrected[kind]);
     const summary = await openJournalRow(kind + ".update", oldDay);
-    for (const content of [summary, await detailsText(".activity-change-list")]) {
-      assert(content.includes(oldDay) && content.indexOf(newDay) > content.indexOf(oldDay), kind + " journal identifies previous then corrected date");
-    }
+    verifyChange(summary, oldDay, newDay, kind + " journal");
+    const change = await evaluate(`[...document.querySelectorAll("dialog.activity-detail .activity-date-change bdi")].map(node => [node.textContent, node.getBoundingClientRect().top])`);
+    assert.deepEqual(change.map(item => item[0]), [oldDay, newDay]);
+    assert(change[1][1] > change[0][1], "Corrected day is below original day");
     await screenshot("activity-date-correction-" + kind + "-ar", 1280);
     await closeDetails();
   }
@@ -223,6 +231,11 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: ".activity-filters", name: "activity-report-ar", widths: [1280, 760, 480] }));
   await evaluate('window.__smokeSetLocale("fr")');
   await until(() => evaluate('document.querySelector(".activity-results legend")?.textContent==="Journal des modifications"'), "French journal");
+  await searchJournal(partyName);
+  const previousFr = printedDay(dates.purchase, "fr"), correctedFr = printedDay(corrected.purchase, "fr");
+  verifyChange(await openJournalRow("purchase.update", previousFr), previousFr, correctedFr, "French journal");
+  assert.equal(await detailsText(".activity-date-change > span:last-child bdi"), correctedFr);
+  await closeDetails();
   layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: ".activity-filters", name: "activity-report-fr", widths: [1280, 480] }));
   await evaluate('window.__smokeSetLocale("ar")');
   return { invoiceIds: [stored.purchase.id, stored.sale.id], paymentReference: short, activityCount: affected.length, layouts };

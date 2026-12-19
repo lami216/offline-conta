@@ -2,6 +2,37 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { invoiceDayChoice, invoiceDayFields, invoiceEditorDay } from "../app/invoice-editor-date.ts";
 
+import { formatDate } from "../app/domain.ts";
+import { formatInvoiceDayLabel } from "../app/i18n/formatting.ts";
+import { invoiceDateSortValue } from "../app/invoice-date-display.ts";
+import { translate } from "../app/i18n/messages.ts";
+
+test("the warning, printed period and invoice date sort keep the same calendar day across midnight", () => {
+  const saved = process.env.TZ;
+  try {
+    for (const zone of ["Africa/Nouakchott", "America/Los_Angeles", "Pacific/Kiritimati"]) {
+      process.env.TZ = zone;
+      const before = "2025-12-31", after = "2026-01-01";
+      assert.equal(formatDate(after), "01/01/2026");
+      for (const [locale, expected] of [["ar", ["31 ديسمبر 2025", "1 يناير 2026"]], ["fr", ["31 décembre 2025", "1 janvier 2026"]]]) {
+        const previous = formatInvoiceDayLabel(locale, before), day = formatInvoiceDayLabel(locale, after);
+        // ar-MR uses دجمبر in some ICU releases and ديسمبر in others.
+        assert.deepEqual([previous.replace("دجمبر","ديسمبر"), day], expected);
+        const lines = translate(locale, "changes.correctDate", {previous,day}).split("\n");
+        assert(lines[0].includes(previous) && lines[1].includes(day));
+      }
+      for (const kind of ["sale","purchase"]) {
+        const first = {kind, invoiceDateVersion:1, businessDate:before, occurredAt:"2026-01-20T00:04:00.000Z"};
+        const second = {kind, invoiceDateVersion:1, businessDate:after, occurredAt:"2026-01-18T23:59:00.000Z"};
+        assert(Date.parse(invoiceDateSortValue(first)) < Date.parse(invoiceDateSortValue(second)));
+      }
+    }
+  } finally {
+    if (saved === undefined) delete process.env.TZ;
+    else process.env.TZ = saved;
+  }
+});
+
 const today="2026-12-19", tomorrow="2026-12-20", previous="2026-12-17";
 test("an automatic new invoice follows midnight and leaves the server in control of its day",()=>{
   const automatic=invoiceDayChoice(today,null,today);

@@ -1,6 +1,6 @@
 import type { ActivityChange, ActivityRow, ActivityValues } from "./activity-types";
 import { documentKindLabel, type DocumentKind, type PartyType } from "./domain";
-import { formatAccountingMoney, formatAccountingNumber } from "./i18n/formatting";
+import { formatAccountingMoney, formatAccountingNumber, formatInvoiceDayLabel } from "./i18n/formatting";
 import { useI18n } from "./i18n/provider";
 import type { MessageKey } from "./i18n/messages";
 import { validInvoiceDay } from "../lib/invoice-dates";
@@ -203,6 +203,7 @@ export default function ActivityDetailView({ row }: { row: ActivityRow }) {
       if (value == null || value === "") return [];
       const formatted = typeof value === "boolean" ? t(value ? "activity.yes" : "activity.no")
         : typeof value === "number" ? (format === "money" ? money(value) : number(value))
+        : invoice && key === "invoice.accountingDate" ? formatInvoiceDayLabel(locale, value)
         : format === "date" ? value.split("-").reverse().join("/") : value;
       return [{ label: t(key), value: formatted }];
     });
@@ -271,7 +272,7 @@ export default function ActivityDetailView({ row }: { row: ActivityRow }) {
       <h3>{t("activity.whatChanged")}</h3>
       <dl>{allChanges.map(change => <div key={change.key}>
         <dt>{change.label}</dt>
-        <dd><span><small>{t("قبل")}</small><bdi>{change.before || "—"}</bdi></span>
+        <dd className={invoice && change.key === t("invoice.accountingDate") ? "activity-date-change" : undefined}><span><small>{t("قبل")}</small><bdi>{change.before || "—"}</bdi></span>
           <span className="activity-change-arrow" aria-hidden="true">{locale === "ar" ? "←" : "→"}</span>
           <span><small>{t("بعد")}</small><bdi>{change.after || "—"}</bdi></span></dd>
       </div>)}</dl>

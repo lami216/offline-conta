@@ -32,6 +32,19 @@ beforeEach(async () => {
 });
 const get = (query = '', user = 'records') => history(new Request(`${origin}/api/history?${query}`, { headers: { Host: '127.0.0.1:3241', Cookie: `conta_session=${auth.createSession({ principalType: 'user', userId: user })}` } }));
 
+test('corrected invoice days determine the page even when the recording order is reversed', async () => {
+  await db.collection('documents').updateOne({id:'s2'}, {$set:{invoiceDateVersion:1,businessDate:'2026-11-16'}});
+  for (const [page, id] of [[1,'s2'],[2,'s1']]) {
+    const result = await (await get(`kind=sale&status=posted&pageSize=1&page=${page}`)).json();
+    assert.equal(result.total,2);
+    assert.deepEqual(result.rows.map(row=>row.id),[id]);
+  }
+  const previous = await (await get('kind=sale&from=2026-11-14&to=2026-11-14')).json();
+  assert.equal(previous.total,0);
+  const corrected = await (await get('kind=sale&from=2026-11-16&to=2026-11-16')).json();
+  assert.deepEqual(corrected.rows.map(row=>row.id),['s2']);
+});
+
 test('generic document status filters before totals and pagination and intersects kind/date without writes', async () => {
   const before = await db.collection('documents').find().toArray();
   for (const status of ['', 'all']) {

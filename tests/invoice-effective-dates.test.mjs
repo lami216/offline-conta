@@ -335,6 +335,59 @@ test('an explicit legacy correction round-trips without inventing a clock and ne
   assert.throws(()=>assertInvoiceDateSnapshot({...corrected,legacyInvoiceTimestamp:'wrong'}));
 });
 
+test('draft opened on 14th and posted on 17th records only the 17th, even with stale fields', async t => {
+  const { invoiceEditorDay, invoiceDayFields } = await import('../app/invoice-editor-date.ts');
+  const fourteenth = '2026-12-14', seventeenth = '2026-12-17';
+  const open = new Date(2026,11,14,16,30), save = new Date(2026,11,17,9,45);
+  t.mock.timers.enable({ apis: ['Date'], now: open.getTime() });
+  assert.equal(invoiceEditorDay('',null,localShopDay()),fourteenth);
+  const draft = { ...invoiceDayFields('',null), occurredAt:open.toISOString(), createdAt:open.toISOString(), recordedAt:open.toISOString() };
+  t.mock.timers.tick(save.getTime() - open.getTime());
+  for (const [make,category] of [[purchase,'purchases'],[sale,'sales']]) {
+    const before = await snapshot();
+    assert.equal((await post(make({ businessDate:'2026-12-10', confirmedOn:fourteenth }))).status,409);
+    assert.deepEqual(await snapshot(),before);
+    const saved = await document(await ok(make(draft)));
+    assert.equal(saved.businessDate,seventeenth);
+    for (const key of ['occurredAt','recordedAt','createdAt']) assert.equal(saved[key],save.toISOString());
+    assert.equal((await report(category,fourteenth)).rows.length,0);
+    assert.equal((await report(category,seventeenth)).rows.length,1);
+    const event=(await rows('auditEvents')).find(e=>e.operation===saved.kind+'.post'&&e.entityId===saved.id);
+    assert.equal(event.recordedAt,save.toISOString());
+  }
+});
+
+test('ordinary invoice rights cannot override a day on creation or edit; owner corrections keep a dated trace', async () => {
+  const permissions = ['purchases.view','purchases.create','purchases.edit','pos.view','pos.create','pos.edit'];
+  await db.collection('users').insertOne({id:'staff',username:'staff',usernameNormalized:'staff',name:'Synthetic staff',isActive:true,permissions});
+  const staff = body => post(body, randomUUID(), 'staff');
+  for (const make of [purchase,sale]) {
+    const wrongDay = {businessDate:'2025-01-14',allowInvoiceDate:true,principalType:'owner'};
+    const before = await snapshot();
+    assert.equal((await staff(make(wrongDay))).status,403);
+    assert.equal((await staff(make({businessDate:'2090-08-23'}))).status,403);
+    assert.deepEqual(await snapshot(),before);
+    const normal = await staff(make());
+    assert.equal(normal.status,200,JSON.stringify(normal));
+    const id = normal.body.id, original = await document(id), type = original.kind+'.update';
+    assert.equal(original.businessDate, localShopDay(new Date(original.recordedAt)));
+    const committed = await snapshot();
+    assert.equal((await staff({type,documentId:id,dateOnly:true,expectedRevision:0,businessDate:wrongDay.businessDate})).status,403);
+    assert.equal((await staff(make({...wrongDay,type,documentId:id}))).status,403);
+    assert.deepEqual(await snapshot(),committed);
+    await ok({type,documentId:id,dateOnly:true,expectedRevision:0,businessDate:wrongDay.businessDate});
+    const event=(await rows('auditEvents')).find(e=>e.operation===type&&e.entityId===id);
+    const delta=event.changes.find(c=>c.entityId===id);
+    assert.equal(event.actor.type,'owner');
+    assert.equal(delta.before.businessDate,original.businessDate);
+    assert.equal(delta.after.businessDate,wrongDay.businessDate);
+    assert.equal((await staff(make({type,documentId:id}))).status,200);
+    const edited=await document(id);
+    assert.equal(edited.businessDate,wrongDay.businessDate);
+    assert.equal(edited.recordedAt,original.recordedAt);
+  }
+});
+
 test('saved invoice dates survive local midnight, database restart and explicit correction', async t => {
   const { invoiceEditorDay, invoiceDayFields } = await import('../app/invoice-editor-date.ts');
   const { filterDocumentsByDate } = await import('../app/history-filters.ts');

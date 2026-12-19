@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { invoiceDayChoice, invoiceDayFields, invoiceEditorDay } from "../app/invoice-editor-date.ts";
+import { canSetInvoiceDay, newInvoiceDayFields, invoiceDayChoice, invoiceDayFields, invoiceEditorDay } from "../app/invoice-editor-date.ts";
 
 import { formatDate } from "../app/domain.ts";
 import { formatInvoiceDayLabel } from "../app/i18n/formatting.ts";
-import { invoiceDateSortValue } from "../app/invoice-date-display.ts";
+import { invoiceTableDate, invoiceDateSortValue } from "../app/invoice-date-display.ts";
 import { translate } from "../app/i18n/messages.ts";
 
 test("the warning, printed period and invoice date sort keep the same calendar day across midnight", () => {
@@ -31,6 +31,24 @@ test("the warning, printed period and invoice date sort keep the same calendar d
     if (saved === undefined) delete process.env.TZ;
     else process.env.TZ = saved;
   }
+});
+
+test("an old confirmation cannot be used after a different day begins",async()=>{
+  let day="2026-12-14";
+  const seen=[];
+  const result=await newInvoiceDayFields("2026-12-10", async (selected,current)=>{
+    seen.push([selected,current]);
+    day="2026-12-17";
+    return seen.length===1;
+  },()=>day);
+  assert.equal(result,null);
+  assert.deepEqual(seen,[["2026-12-10","2026-12-14"],["2026-12-10","2026-12-17"]]);
+  assert.deepEqual(await newInvoiceDayFields(day,async()=>assert.fail("today is implicit"),()=>day),{});
+  assert.deepEqual(await newInvoiceDayFields("2026-12-14",async()=>true,()=>day),{businessDate:"2026-12-14",confirmedOn:day});
+  assert.equal(canSetInvoiceDay({principalType:"user",permissions:["pos.edit","purchases.edit"]}),false);
+  for(const principalType of ["owner","local"])assert.equal(canSetInvoiceDay({principalType}),true);
+  const value=invoiceTableDate("2026-12-14",new Date(2026,11,17,10,15).toISOString(),"التاريخ المحتسب","وقت التسجيل الفعلي");
+  assert.match(value,/14\/12\/2026.*التاريخ المحتسب.*وقت التسجيل الفعلي.*17\/12\/2026.*10:15/);
 });
 
 const today="2026-12-19", tomorrow="2026-12-20", previous="2026-12-17";

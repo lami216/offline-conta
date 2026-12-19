@@ -27,6 +27,14 @@ export function invoiceDateSortValue(document: InvoiceDisplayDates) {
   return savedAt.toISOString();
 }
 
+// Do not pair the hour of a later real posting with a different accounting day.
+export function invoiceTableDate(day: string, recordedAt: unknown, accounting: string, actual: string) {
+  const date = formatCalendarDay(day);
+  if (typeof recordedAt !== "string" || !Number.isFinite(Date.parse(recordedAt))) return date;
+  if (localBusinessDay(recordedAt) === day) return formatAccountingDateTime(day, recordedAt);
+  return date + " (" + accounting + ") · " + actual + " " + formatDateTime(recordedAt);
+}
+
 export function formatAccountingDateTime(day: string, savedAt: string) {
   const dayLabel = formatCalendarDay(day);
   const timeLabel = formatDate(savedAt, { hour: "2-digit", minute: "2-digit" });
@@ -57,6 +65,9 @@ export function formatInvoiceDateTime(document: InvoiceDisplayDates) {
     return formatOperationDateTime({ ...document, recordedAt: document.recordedAt ?? document.createdAt ?? null });
   }
   const day = displayedAccountingDay(document);
+  if (day && document.invoiceDateVersion === 1 && (!document.recordedAt || localBusinessDay(document.recordedAt) !== day)) {
+    return formatCalendarDay(day);
+  }
   return day ? formatAccountingDateTime(day, document.occurredAt) : formatDateTime(document.occurredAt);
 }
 

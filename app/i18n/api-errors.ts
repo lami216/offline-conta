@@ -1,6 +1,8 @@
 import type { Locale } from "./locale";
 
 const exactFrench: Record<string, string> = {
+  "تغيير تاريخ الفاتورة متاح للمالك فقط": "Seul le propriétaire peut modifier la date de la facture.",
+  "تغيّر اليوم قبل الحفظ. راجع تاريخ الفاتورة وأعد المحاولة.": "Le jour a changé avant l’enregistrement. Vérifiez la date de la facture et réessayez.",
   "تاريخ الفاتورة غير صالح": "La date de la facture est invalide.",
   "وقت تسجيل الفاتورة غير صالح": "L’heure d’enregistrement de la facture est invalide.",
   "تغيّرت الفاتورة منذ فتحها. أعد فتحها قبل التعديل.": "La facture a changé. Rouvrez-la avant de la modifier.",

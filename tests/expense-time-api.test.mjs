@@ -39,6 +39,26 @@ const report = (day, extra = {}) => reports.buildReport(db, { ...reports.parseRe
 const activeMovement = id => db.collection('financialMovements').findOne({ documentId: id, type: 'expense', status: 'posted' });
 const actualInstant = (value, start, end) => { assert.equal(typeof value, 'string'); assert(Number.isFinite(Date.parse(value))); assert(Date.parse(value) >= start && Date.parse(value) <= end, 'The recording instant comes from the server clock'); };
 
+test('automatic expense day is resolved at posting, explicit past days remain visible to the owner', async t => {
+  const open = new Date(2026,11,14,12), save = new Date(2026,11,17,12);
+  t.mock.timers.enable({apis:['Date'],now:open.getTime()});
+  const draft = expense({useSaveDay:true,occurredAt:undefined});
+  t.mock.timers.tick(save.getTime()-open.getTime());
+  const id = await ok(draft), saved = await document(id);
+  assert.equal(saved.businessDate,'2026-12-17');
+  assert.equal(saved.recordedAt,save.toISOString());
+  const manual = await ok(expense({occurredAt:'2026-12-14'}));
+  const { GET } = await import('../app/api/activity/route.ts');
+  const response = await GET(new Request(origin+'/api/activity?scope=changes&from=2026-12-17&to=2026-12-17', {
+    headers:{ Host:'127.0.0.1:3287', Cookie:'conta_session='+auth.createSession({principalType:'owner'}) }
+  }));
+  assert.equal(response.status,200);
+  const journal=(await response.json()).rows;
+  assert.deepEqual(journal.map(row=>row.entityId),[manual]);
+  assert.equal(journal[0].recordedAt,save.toISOString());
+  assert.equal(journal[0].businessDate,'2026-12-14');
+});
+
 test('actual POST records the real time, ignores forged timestamps, and preserves it across idempotent edit, date correction and void', async () => {
   const key = randomUUID(), body = expense({ recordedAt: '2000-01-01T00:00:00Z', createdAt: '2000-01-01T00:00:00Z' }), start = Date.now();
   const id = await ok(body, { key }), end = Date.now(), original = await document(id);

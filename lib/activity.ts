@@ -1,3 +1,4 @@
+import { isDatedPost } from "./activity-changes.ts";
 import { invoiceEffectiveDay, localShopDay } from "./invoice-dates.ts";
 import { randomUUID } from "node:crypto";
 import type { SqliteDatabase, SqliteSession, DbDocument } from "./sqlite.ts";
@@ -151,7 +152,7 @@ export async function finishActivity(db: SqliteDatabase, capture: ActivityCaptur
   if(!changes.length)return null;
   if(!primary.id||!changes.some(change=>change.entityType===primary.entityType&&change.entityId===primary.id)){const first=changes[0];primary={collection:"",entityType:first.entityType,id:first.entityId};}
   const primaryChange=changes.find(change=>change.entityType===primary.entityType&&change.entityId===primary.id),value=primaryChange?.after??primaryChange?.before;
-  if ((capture.action === "sale.post" || capture.action === "purchase.post") && value && typeof value.recordedAt === "string") {
+  if (isDatedPost(capture.action) && value && typeof value.recordedAt === "string" && Number.isFinite(Date.parse(value.recordedAt))) {
     value.recordedDay = localShopDay(new Date(value.recordedAt));
   }
   let reference=primary.entityType==="document"?displayDocumentNumber(value??{}):String(value?.name??value?.username??primary.id);

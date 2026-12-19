@@ -5,7 +5,7 @@ import {postPartyOpening,updatePartyOpening,voidPartyOpening} from "../../../lib
 import {handlePayrollCommand} from "../../../lib/payroll.ts";
 import {resolveInvoiceLineTotal,sumInvoiceLineTotals} from "../../invoice-line-amount.ts";
 import { expenseBusinessDate, expenseEditDateTime, expensePostDateTime } from "../../expense-date-time.ts";
-import { invoiceDateCorrection, invoiceCreateDateTime } from "../../../lib/invoice-dates.ts";
+import { invoiceDateCorrection, invoiceCreateDateTime, localShopDay } from "../../../lib/invoice-dates.ts";
 import { datedOperationFields, operationCreateDates, operationEditDates } from "../../../lib/operation-dates.ts";
 import { nextOpeningCorrectionSequence, selectLatestOpeningCorrection } from "../../opening-correction-order.ts";
 import { requireValidLicense } from "../../../lib/license.ts";
@@ -580,7 +580,7 @@ async function requireInitialOpeningDocument(db: Db, session: ClientSession, doc
   return { original, product, productId, state };
 }
 
-async function executeCommand(db: Db, session: ClientSession, body: Input) {
+async function executeCommand(db: Db, session: ClientSession, body: Input, allowInvoiceDate: boolean) {
   const type = text(body.type);
   if (["account-opening-balance-correction.update", "account-opening-balance-correction.void"].includes(type)) {
     const source = await db.collection("financialMovements").findOne({ id: text(body.movementId ?? body.documentId), type: "opening-balance-correction", importedFrom: "mobile-v23" }, { session });
@@ -948,6 +948,7 @@ async function executeCommand(db: Db, session: ClientSession, body: Input) {
       throw new CommandError("تغيّرت الفاتورة منذ فتحها. أعد فتحها قبل التعديل.", 409);
     }
     const correction = invoiceDateCorrection(body.businessDate, original);
+    if (correction && !allowInvoiceDate) throw new CommandError("تغيير تاريخ الفاتورة متاح للمالك فقط", 403);
     if (isSale && await db.collection("documents").findOne({ kind: "return", status: "posted", parentDocumentId: documentId }, { session })) throw new CommandError("لا يمكن تعديل هذه الفاتورة القديمة لوجود حركة تاريخية مرتبطة بها.", 409);
     const dateFields = correction ? {
       ...correction,
@@ -1043,7 +1044,12 @@ async function executeCommand(db: Db, session: ClientSession, body: Input) {
     const total=sumInvoiceLineTotals(calculated.map(line=>line.lineTotal),calculated.some(line=>line.lineTotalMode==="exact"));
     const {paid:paidTotal,due,tenders}=await resolveTenders(db,session,body,total),cashAmount=paidTotal,partyDelta=isSale?due:-due;
     if (due && !party) throw new CommandError(isSale ? "اختر عميلاً عند وجود مبلغ مستحق" : "اختر موردًا عند وجود مبلغ مستحق");
-    const invoiceDate = invoiceCreateDateTime(body.businessDate), { businessDate } = invoiceDate;
+    const savedAt = new Date(), today = localShopDay(savedAt);
+    if (body.confirmedOn !== undefined && body.confirmedOn !== today) {
+      throw new CommandError("تغيّر اليوم قبل الحفظ. راجع تاريخ الفاتورة وأعد المحاولة.", 409);
+    }
+    const invoiceDate = invoiceCreateDateTime(body.businessDate, savedAt), { businessDate } = invoiceDate;
+    if (!allowInvoiceDate && businessDate !== today) throw new CommandError("تغيير تاريخ الفاتورة متاح للمالك فقط", 403);
     const dailySequence = isSale ? await nextSaleDayNumber(db, session, businessDate) : undefined;
     const pricingMode = body.pricingMode === "wholesale" ? "wholesale" : "retail";
     const snapshot = partyDelta ? await applyPartyNetDelta(db, session, partyId, partyDelta) : null;
@@ -1095,7 +1101,9 @@ async function executeCommand(db: Db, session: ClientSession, body: Input) {
   if (type === "expense.post") {
     const title = text(body.title), amount = positive(body.amount, "المبلغ");
     if (!title) throw new CommandError("العنوان والتاريخ غير صالحين");
-    const dateTime = expensePostDateTime(body.occurredAt), method = text(body.paymentMethod);
+    const now = new Date();
+    const expenseDay = body.useSaveDay === true && body.occurredAt === undefined ? localShopDay(now) : body.occurredAt;
+    const dateTime = expensePostDateTime(expenseDay, now), method = text(body.paymentMethod);
     await paymentAccount(db, session, method);
     const doc = { ...await numberedDocument(db, session, "expense", "EXP"), revision: 0, ...dateTime,
       partyId: null, partyName: null, warehouseId: null, warehouseName: null, destinationWarehouseId: null, destinationWarehouseName: null, parentDocumentId: null,
@@ -1143,8 +1151,8 @@ async function executeCommand(db: Db, session: ClientSession, body: Input) {
   throw new CommandError("العملية غير مدعومة");
 }
 
-export async function execute(db: Db, session: ClientSession, body: Input) {
-  const result = await executeCommand(db, session, body);
+export async function execute(db: Db, session: ClientSession, body: Input, allowInvoiceDate = true) {
+  const result = await executeCommand(db, session, body, allowInvoiceDate);
   await assignPendingVoucherNumbers(db, session);
   return result;
 }
@@ -1212,7 +1220,9 @@ async function executeAdmittedPost(request: Request, admission: CommandAdmission
       await receipts.insertOne({_id:idempotencyKey as never,commandType:type,fingerprint,status:"processing",createdAt:new Date()},{session});
       await db.collection("auditEvents").insertOne({id:id("audit"),action:type,status:"started",createdAt:new Date()},{session});
       const activity=await beginActivity(db,type,body,activityActor(activityPrincipal));
-      result=await execute(db,session,body);response=typeof result==="object"&&result?result:{id:result};
+      // Use the authenticated actor, never a role or flag supplied by the editor.
+      const allowInvoiceDate = activityPrincipal.principalType === "owner" || activityPrincipal.principalType === "local";
+      result=await execute(db,session,body,allowInvoiceDate);response=typeof result==="object"&&result?result:{id:result};
       await finishActivity(db,activity,result);
       await db.collection("auditEvents").insertOne({id:id("audit"),action:type,entityId:typeof result==="object"&&result?(result as {id?:unknown}).id:result,status:"committed",createdAt:new Date()},{session});
       await receipts.updateOne({_id:idempotencyKey as never},{$set:{status:"committed",result:response,committedAt:new Date()}},{session});

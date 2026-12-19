@@ -5,6 +5,7 @@ import { createPortal, flushSync } from "react-dom";
 import { Printer } from "lucide-react";
 import type { ActivityActor, ActivityEntityType, ActivityResult, ActivityRow } from "./activity-types";
 import ActivityDetailView, { activityPrimaryChange } from "./activity-detail-view";
+import { isDatedPost } from "../lib/activity-changes";
 import { validInvoiceDay } from "../lib/invoice-dates";
 import { isPayrollDocumentKind, payrollOperationDates } from "../lib/operation-dates";
 import { readApiResponse } from "./api-response";
@@ -148,6 +149,7 @@ export default function ActivityReport({ canExport, openDocument, outputDialog }
     if(action==="sale.post" || action==="purchase.post") return t("changes.otherDay")+" · "+t(action==="sale.post"?"فاتورة بيع":"فاتورة شراء");
     if (specificActions[action]) return t(specificActions[action]);
     const parts = action.split("."), group = groupLabels[parts[0]], verb = actionLabels[parts.at(-1) ?? ""];
+    if (group && isDatedPost(action)) return t("changes.otherDay") + " · " + t(group);
     if (group && verb) return t(verb) + " · " + t(group);
     return group ? t(group) + " · " + t("activity.unknownAction") : t("activity.unknownAction");
   }
@@ -196,10 +198,10 @@ export default function ActivityReport({ canExport, openDocument, outputDialog }
     const before = validInvoiceDay(primary?.before?.businessDate);
     const after = validInvoiceDay(primary?.after?.businessDate);
     let date: string | undefined;
-    if ((row.action === "sale.update" || row.action === "purchase.update") && before && after && before !== after) {
+    if (row.action.endsWith(".update") && before && after && before !== after) {
       date = [t("invoice.accountingDate"), t("قبل") + "  " + formatInvoiceDayLabel(locale, before),
         t("بعد") + "  " + formatInvoiceDayLabel(locale, after)].join("\n");
-    } else if ((row.action === "sale.post" || row.action === "purchase.post") && after) {
+    } else if (isDatedPost(row.action) && after) {
       date = t("invoice.accountingDate") + " " + formatInvoiceDayLabel(locale, after);
     }
     const description = [...new Set([row.reason, values?.note, values?.title, values?.partyName, values?.employeeName, name]

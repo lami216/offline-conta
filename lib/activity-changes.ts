@@ -12,9 +12,13 @@ function comparable(value: unknown): unknown {
   return value;
 }
 
-/** Compare the original invoice clock, not the moment the audit event was inserted. */
+const datedPosts = new Set(["sale.post", "purchase.post", "expense.post", "party-cash.post", "party-opening.post",
+  "account-transfer.post", "account-adjustment.post", "transfer.post", "adjustment.post", "employee-payment.post"]);
+export function isDatedPost(action: string) { return datedPosts.has(action); }
+
+/** Compare the original document clock, not the moment the audit event was inserted. */
 export function differentInvoiceDay(row: ActivityRow) {
-  if (row.action !== "sale.post" && row.action !== "purchase.post") return false;
+  if (!isDatedPost(row.action)) return false;
   const invoice = row.changes.find(c => c.entityType === "document" && c.entityId === row.entityId)?.after;
   const day = validInvoiceDay(invoice?.businessDate ?? row.businessDate);
   if (!day || !invoice || typeof invoice.recordedAt !== "string") return false;

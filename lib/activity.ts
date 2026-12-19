@@ -1,4 +1,4 @@
-import { localShopDay } from "./invoice-dates.ts";
+import { invoiceEffectiveDay, localShopDay } from "./invoice-dates.ts";
 import { randomUUID } from "node:crypto";
 import type { SqliteDatabase, SqliteSession, DbDocument } from "./sqlite.ts";
 import { getPrincipalFromRequest, hasCapability, type Principal, type Capability } from "./auth.ts";
@@ -98,6 +98,9 @@ async function loadTarget(db: SqliteDatabase, target: Target, action: string) {
   const party = row.partyId ? await db.collection("parties").findOne({ id: row.partyId }) : null;
   return {
     ...row,
+    // Capture the day used in reports while the source still has its version
+    // markers. Legacy invoices can carry an unused, stale businessDate.
+    ...(row.kind === "sale" || row.kind === "purchase" ? { businessDate: invoiceEffectiveDay(row) } : {}),
     ...(party ? { partyType: party.partyType ?? "supplier" } : {}),
     paymentAccountName: accountNames.get(text(row.paymentMethod)),
     fromAccountName: accountNames.get(text(row.fromAccountId)),

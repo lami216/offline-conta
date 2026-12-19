@@ -1,4 +1,4 @@
-type InvoiceDateSource = { kind?: unknown; invoiceDateVersion?: unknown; operationDateVersion?: unknown; businessDate?: unknown; occurredAt?: unknown; recordedAt?: unknown; createdAt?: unknown };
+type InvoiceDateSource = { kind?: unknown; invoiceDateVersion?: unknown; legacyInvoiceTimestamp?: unknown; operationDateVersion?: unknown; businessDate?: unknown; occurredAt?: unknown; recordedAt?: unknown; createdAt?: unknown };
 
 class InvoiceDateTimeError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -24,13 +24,24 @@ export function invoiceCreateDateTime(value: unknown, now = new Date()) {
   return { invoiceDateVersion: 1 as const, businessDate: day, occurredAt: recordedAt, recordedAt, createdAt: recordedAt };
 }
 
+function validLegacyInstant(value: unknown): value is string {
+  return typeof value === "string" && !!validInvoiceDay(value.slice(0, 10)) &&
+    (value.length === 10 || value[10] === "T") && Number.isFinite(Date.parse(value));
+}
+
 /** New clocks are validated opt-in. An old backup is never assigned a guessed recording time. */
 export function assertInvoiceDateSnapshot(document: InvoiceDateSource): void {
-  if (document.invoiceDateVersion === undefined) return;
+  if (document.invoiceDateVersion === undefined && document.legacyInvoiceTimestamp === undefined) return;
   const at = document.occurredAt;
   const validInstant = typeof at === "string" && Number.isFinite(Date.parse(at)) && new Date(at).toISOString() === at;
+  // An explicitly re-dated old invoice can lack a recording clock. Never
+  // fabricate one or relax the original invariant for newly issued invoices.
+  const validClocks = document.legacyInvoiceTimestamp !== undefined
+    ? document.legacyInvoiceTimestamp === at && validLegacyInstant(at) &&
+      [document.recordedAt, document.createdAt].every(value => value == null || validLegacyInstant(value))
+    : validInstant && document.recordedAt === at && document.createdAt === at;
   if (document.invoiceDateVersion !== 1 || !["sale", "purchase"].includes(String(document.kind)) ||
-    !validInvoiceDay(document.businessDate) || !validInstant || document.recordedAt !== at || document.createdAt !== at) {
+    !validInvoiceDay(document.businessDate) || !validClocks) {
     throw new InvoiceDateTimeError("بيانات تاريخ الفاتورة ووقت تسجيلها غير صالحة");
   }
 }
@@ -50,12 +61,18 @@ export function invoiceReportingFields(document: InvoiceDateSource) {
     : {};
 }
 
-/** A normal edit cannot silently move an existing invoice between accounting periods. */
-export function assertInvoiceDateUnchanged(value: unknown, original: InvoiceDateSource) {
-  if (value === undefined) return;
-  const day = validInvoiceDay(value);
-  if (!day) throw new InvoiceDateTimeError("تاريخ الفاتورة غير صالح");
-  if (day !== invoiceEffectiveDay(original)) throw new InvoiceDateTimeError("لا يمكن تغيير تاريخ الفاتورة بعد حفظها", 409);
+/** Only an explicit calendar choice changes the commercial reporting period. */
+export function invoiceDateCorrection(value: unknown, original: InvoiceDateSource) {
+  if (value === undefined) return null;
+  const businessDate = validInvoiceDay(value);
+  if (!businessDate) throw new InvoiceDateTimeError("تاريخ الفاتورة غير صالح");
+  if (businessDate === invoiceEffectiveDay(original)) return null;
+  const patch = {
+    invoiceDateVersion: 1 as const, businessDate,
+    ...(original.invoiceDateVersion === undefined ? { legacyInvoiceTimestamp: original.occurredAt } : {}),
+  };
+  assertInvoiceDateSnapshot({ ...original, ...patch });
+  return patch;
 }
 
 export function accountingDateSortKey(row: { businessDate?: unknown; occurredAt?: unknown }): string {

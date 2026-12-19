@@ -131,17 +131,22 @@ test('actual invoice POST saves a chosen day, real immutable clock, daily/global
   assert.equal((await report('sales', saved.occurredAt.slice(0, 10))).summary.netSales, 0, 'Actual save day must not leak into the selected business period');
 });
 
-test('omitted day defaults locally while invalid create/date-moving edits fail atomically and read-only permissions stay enforced', async () => {
+test('omitted day defaults locally while invalid create and update days fail atomically and read-only permissions stay enforced', async () => {
   await command(purchase());
   const start = new Date(), id = await ok(sale()), saved = await document(id), end = new Date();
   assert.ok([localShopDay(start), localShopDay(end)].includes(saved.businessDate));
   for (const businessDate of ['2026-02-30', '', null, true, '2026-12-01T00:00:00Z']) {
     const before = await snapshot(); assert.equal((await post(sale({ businessDate }))).status, 400); assert.deepEqual(await snapshot(), before);
   }
-  const before = await snapshot(), changedDay = saved.businessDate === '2026-01-01' ? '2026-01-02' : '2026-01-01';
-  assert.equal((await post({ ...sale({ businessDate: changedDay }), type: 'sale.update', documentId: id })).status, 409); assert.deepEqual(await snapshot(), before);
+  for (const businessDate of ['2026-02-29', null, '', '2026-01-01T00:00:00Z']) {
+    const before = await snapshot();
+    assert.equal((await post({ ...sale({ businessDate }), type: 'sale.update', documentId: id })).status, 400);
+    assert.deepEqual(await snapshot(), before);
+  }
   await db.collection('users').insertOne({ id: 'reader', username: 'reader', usernameNormalized: 'reader', name: 'Synthetic reader', isActive: true, permissions: ['sales.view', 'purchases.view'] });
-  const readOnly = await snapshot(); assert.equal((await post(sale({ businessDate: '2026-01-01' }), randomUUID(), 'reader')).status, 403); assert.deepEqual(await snapshot(), readOnly);
+  const readOnly = await snapshot();
+  assert.equal((await post({type:'sale.update',documentId:id,businessDate:'2024-02-29',dateOnly:true}, randomUUID(), 'reader')).status, 403);
+  assert.equal((await post(sale({ businessDate: '2026-01-01' }), randomUUID(), 'reader')).status, 403); assert.deepEqual(await snapshot(), readOnly);
 });
 
 test('ordinary edit and void retain the effective day and original COGS while physical and financial inverses use real action times', async () => {
@@ -248,4 +253,104 @@ test('late invoice persistence failure rolls back clock, serial, stock, cash and
   try { assert.equal((await post(body, key)).status, 500); assert.deepEqual(await snapshot(), before); }
   finally { db.native.exec('DROP TRIGGER invoice_date_failure'); }
   const id = await ok(body, key), saved = await document(id); assert.deepEqual([saved.sequence, saved.dailySequence, saved.businessDate], [1, 1, '2026-05-01']); assert.equal(saved.occurredAt, saved.recordedAt);
+});
+
+const dateOnly=(kind,documentId,businessDate,expectedRevision=0)=>({type:kind+'.update',documentId,businessDate,expectedRevision,dateOnly:true});
+const economicState=()=>Promise.all(['products','parties','financialMovements','stockMovements','paymentAccounts','counters'].map(rows));
+
+test('correcting a paid and credit invoice preserves settlement, stock, serial and recording clocks, journals once and moves reports',async()=>{
+  const pId=await ok(purchase({businessDate:'2025-12-28'}));
+  const from='2025-12-31',to='2026-01-01';
+  const id=await ok(sale({businessDate:from,partyId:'c',paymentMethod:'note',tenders:[{method:'cash',amount:15},{method:'note',amount:25}]}));
+  const sameDay=await ok(sale({businessDate:to}));
+  await ok({type:'sale.void',documentId:sameDay});
+  const before=await economicState(), original=await document(id), purchaseBefore=await document(pId);
+  const key=randomUUID(), cmd=dateOnly('sale',id,to), start=Date.now();
+  assert.equal(await ok(cmd,key),id);
+  assert.equal(await ok(cmd,key),id);
+  await ok(dateOnly('purchase',pId,'2025-12-29'));
+  const moved=await document(id), newPurchase=await document(pId);
+  assert.deepEqual(await economicState(),before);
+  assert.equal(moved.dailySequence,2);
+  assert.equal(newPurchase.dailySequence,undefined);
+  for(const [first,next] of [[original,moved],[purchaseBefore,newPurchase]]){
+    for(const k of ['id','sequence','number','occurredAt','recordedAt','createdAt','lines','tenders','partyBalanceBefore','partyBalanceAfter','cashAmount','dueTotal'])
+      assert.deepEqual(next[k],first[k],k);
+    assert.equal(next.revision,1);
+    const events=(await rows('auditEvents')).filter(e=>e.operation===first.kind+'.update'&&e.entityId===first.id);
+    assert.equal(events.length,1);
+    actualInstant(events[0].recordedAt,start,Date.now());
+    const diff=events[0].changes.find(c=>c.before?.id===first.id);
+    assert.deepEqual([diff.before.businessDate,diff.after.businessDate],[first.businessDate,next.businessDate]);
+  }
+  assert.equal((await report('sales',from)).summary.netSales,0);
+  assert.equal((await report('sales',to)).summary.netSales,40);
+  assert.equal((await report('profit',to)).summary.revenue,40);
+  assert.equal((await report('purchases','2025-12-28')).summary.total,0);
+  assert.equal((await report('purchases','2025-12-29')).summary.total,100);
+  const saved=backup.parseAndValidateBackup(backup.stringifyBackup(await backup.createNativeBackup(db)));
+  await db.transaction(session=>backup.restoreNativeBackup(db,saved,session));
+  assert.deepEqual(await document(id),moved);
+  assert.equal((await document(await ok(sale({businessDate:to})))).dailySequence,3);
+  await ok({type:'sale.void',documentId:id});
+  assert.equal((await document(id)).businessDate,to);
+  assert.equal((await db.collection('parties').findOne({id:'c'})).receivable,0);
+});
+
+test('stale, malformed and cancelled date corrections are atomic; full edits may explicitly change a date',async()=>{
+  const pId=await ok(purchase({businessDate:'2026-06-02'}));
+  const id=await ok(sale({businessDate:'2026-06-03'}));
+  await ok({...sale({businessDate:'2026-06-04',lines:[{productId:'p',quantity:1,piecePrice:35}]}),type:'sale.update',documentId:id,expectedRevision:0});
+  await ok({...purchase({businessDate:'2026-06-01'}),type:'purchase.update',documentId:pId,expectedRevision:0});
+  assert.equal((await document(id)).businessDate,'2026-06-04');
+  assert.equal((await document(pId)).businessDate,'2026-06-01');
+  assert.equal((await report('sales','2026-06-04')).summary.netSales,35);
+  const before=await snapshot();
+  assert.equal((await post(dateOnly('sale',id,'2026-06-05'))).status,409);
+  for(const bad of ['2026-06-04','2026-06-31','',null,undefined])assert.equal((await post(dateOnly('sale',id,bad,1))).status,400);
+  assert.equal((await post({...dateOnly('sale',id,'2026-06-05',1),total:0})).status,400);
+  assert.deepEqual(await snapshot(),before);
+  await ok({type:'sale.void',documentId:id});
+  assert.equal((await post(dateOnly('sale',id,'2026-07-01',2))).status,404);
+});
+
+test('an explicit legacy correction round-trips without inventing a clock and never moves the physical movement day',async()=>{
+  await command(purchase());
+  const id=await command(sale());
+  const old=await document(id);
+  await db.collection('documents').updateOne({id},{$unset:{invoiceDateVersion:'',recordedAt:'',createdAt:''}});
+  const before=await economicState();
+  await ok(dateOnly('sale',id,'2024-02-29'));
+  const corrected=await document(id);
+  assert.equal(corrected.occurredAt,old.occurredAt);
+  assert.equal(corrected.recordedAt,undefined);assert.equal(corrected.createdAt,undefined);
+  assert.equal(invoiceEffectiveDay(corrected),'2024-02-29');
+  assert.equal((await report('financial','2024-02-29')).rows.length,0);
+  assert.equal((await report('stock','2024-02-29')).rows.length,0);
+  assert.equal((await report('sales','2024-02-29')).summary.netSales,40);
+  assert.deepEqual(await economicState(),before);
+  const saved=backup.parseAndValidateBackup(backup.stringifyBackup(await backup.createNativeBackup(db)));
+  await db.transaction(session=>backup.restoreNativeBackup(db,saved,session));
+  assert.deepEqual(await document(id),corrected);
+  assert.throws(()=>assertInvoiceDateSnapshot({...corrected,legacyInvoiceTimestamp:'wrong'}));
+});
+
+test('invoice tables, editor and report filters agree around midnight even when the display zone changes',async()=>{
+  const {invoiceHistoryDisplayDay,formatInvoiceDateTime,formatInvoiceReportDay}=await import('../app/invoice-date-display.ts');
+  const previous=process.env.TZ;
+  try{
+    for(const zone of ['Africa/Nouakchott','America/Los_Angeles','Pacific/Kiritimati']){
+      process.env.TZ=zone;
+      for(const kind of ['sale','purchase']){
+        const old={kind,occurredAt:'2026-02-01T00:04:00.000Z',businessDate:'2025-01-01'};
+        const modern={kind,...invoiceCreateDateTime('2026-01-31',new Date(old.occurredAt))};
+        for(const [row,day,label] of [[old,'2026-02-01','01/02/2026'],[modern,'2026-01-31','31/01/2026']]){
+          assert.equal(invoiceEffectiveDay(row),day);
+          assert.equal(invoiceHistoryDisplayDay(row),day);
+          assert.equal(formatInvoiceReportDay(row),label);
+          assert.ok(formatInvoiceDateTime(row).startsWith(label));
+        }
+      }
+    }
+  } finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous}
 });

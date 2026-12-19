@@ -7,9 +7,11 @@ const formatCalendarDay = (day: string) => formatDate(day, { day: "2-digit", mon
 type InvoiceDisplayDates = Pick<DocumentRecord, "kind" | "invoiceDateVersion" | "operationDateVersion" | "businessDate" | "occurredAt" | "recordedAt" | "createdAt">;
 
 function displayedAccountingDay(document: InvoiceDisplayDates) {
-  return document.operationDateVersion === 1 || ((document.kind === "sale" || document.kind === "purchase") && document.invoiceDateVersion === 1)
-    ? invoiceEffectiveDay(document)
-    : null;
+  // The filter and the printed date must use the same day. In particular an
+  // old UTC timestamp is not a new calendar date when the PC offset changes.
+  if (document.kind === "sale" || document.kind === "purchase" || document.operationDateVersion === 1)
+    return validInvoiceDay(invoiceEffectiveDay(document));
+  return null;
 }
 
 export function invoiceHistoryDisplayDay(document: InvoiceDisplayDates) {
@@ -59,6 +61,10 @@ export function formatInvoiceDateTime(document: InvoiceDisplayDates) {
 }
 
 export function formatInvoiceReportDay(row: OperationDates & { kind?: unknown; invoiceDateVersion?: unknown }) {
+  if (row.kind === "sale" || row.kind === "purchase") {
+    const day = validInvoiceDay(invoiceEffectiveDay(row));
+    if (day) return formatCalendarDay(day);
+  }
   return row.invoiceDateVersion === 1 || row.operationDateVersion === 1 || row.kind === "expense" || isPayrollDocumentKind(row.kind)
     ? formatOperationDay(row)
     : formatDate(row.occurredAt);

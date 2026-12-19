@@ -5,6 +5,7 @@ import { createPortal, flushSync } from "react-dom";
 import { Printer } from "lucide-react";
 import type { ActivityActor, ActivityEntityType, ActivityResult, ActivityRow } from "./activity-types";
 import ActivityDetailView, { activityPrimaryChange } from "./activity-detail-view";
+import { validInvoiceDay } from "../lib/invoice-dates";
 import { isPayrollDocumentKind, payrollOperationDates } from "../lib/operation-dates";
 import { readApiResponse } from "./api-response";
 import { documentKindLabel, type DocumentKind } from "./domain";
@@ -192,7 +193,14 @@ export default function ActivityReport({ canExport, openDocument, outputDialog }
     const primary = activityPrimaryChange(row);
     const values = primary?.after ?? primary?.before;
     const name = row.entityType === "session" && values?.name === row.actor.name ? undefined : values?.name;
-    const date = (row.action === "sale.post" || row.action === "purchase.post") && typeof values?.businessDate === "string" ? t("invoice.accountingDate")+" "+displayActivityDay(values.businessDate) : undefined;
+    const before = validInvoiceDay(primary?.before?.businessDate);
+    const after = validInvoiceDay(primary?.after?.businessDate);
+    let date: string | undefined;
+    if ((row.action === "sale.update" || row.action === "purchase.update") && before && after && before !== after) {
+      date = [t("invoice.accountingDate"), t("قبل"), displayActivityDay(before), "·", t("بعد"), displayActivityDay(after)].join(" ");
+    } else if ((row.action === "sale.post" || row.action === "purchase.post") && after) {
+      date = t("invoice.accountingDate") + " " + displayActivityDay(after);
+    }
     return [...new Set([date, row.reason, values?.note, values?.title, values?.partyName, values?.employeeName, name]
       .filter((value): value is string => typeof value === "string" && value.trim().length > 0))].join(" · ");
   }

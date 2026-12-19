@@ -1,6 +1,7 @@
 "use client";
 import {reportCostUnknown,reportHasUnknownCost,reportCostExportValue} from "./report-cost-status";
 import { invoiceEffectiveDay, validInvoiceDay } from "../lib/invoice-dates";
+import { invoiceDayChoice, invoiceDayFields, invoiceEditorDay } from "./invoice-editor-date";
 import { formatAccountingDateTime, formatInvoiceDateTime, formatInvoiceReportDay, formatOperationDateTime, formatOperationDay, invoiceDateSortValue, invoiceHistoryDisplayDay } from "./invoice-date-display";
 import { operationDateSortKey } from "../lib/operation-dates";
 import { movementStatement, statementNote } from "../lib/movement-statement";
@@ -964,6 +965,16 @@ function BarcodeScanner({ products, onScan, enabled, onEnabledChange, onError }:
   return <button type="button" className="scanner-switch" aria-pressed={active} onClick={toggle}><span className="scanner-indicator" aria-hidden="true">{active && <span className="scanner-indicator-dot" />}</span><span>{tr("قارئ الباركود")}</span></button>;
 }
 
+function saleEditorValues(document: DocumentRecord, data: BootstrapData) {
+  const lines: DraftLine[] = document.lines.map(line => restoreEntry(line,"piecePrice") || ({countUnit:"piece",forceUnit:"piece",packSnapshot:{size:0}, productId: String(line.productId), quantity: String(line.quantity), piecePrice: String(line.unitPrice), unitPrice: "", actualQuantity: "", ...storedInvoiceAmountDraft(line) }));
+  return { lines, tenders: restoredTenders(document, data), partyId: document.partyId ?? "", priceMode: document.pricingMode ?? "retail" };
+}
+
+function purchaseEditorValues(document: DocumentRecord, data: BootstrapData) {
+  const lines: DraftLine[] = document.lines.map(line => restoreEntry(line,"unitPrice") || ({countUnit:"piece",forceUnit:"piece",packSnapshot:{size:0}, productId: String(line.productId), quantity: String(line.quantity), unitPrice: String(line.unitPrice), piecePrice: "", actualQuantity: "", ...storedInvoiceAmountDraft(line) }));
+  return { lines, tenders: restoredTenders(document, data), partyId: document.partyId ?? "", warehouseId: document.warehouseId ?? "" };
+}
+
 function Pos({
   data,
   run,
@@ -1001,7 +1012,7 @@ function Pos({
     [editingDocumentId, setEditingDocumentId] = useSessionDraft<string | null>("sale-editing-document", null),
     [printAfterSave, setPrintAfterSave] = useState(false),
     quickButton = useRef<HTMLButtonElement>(null);
-  const baseline = useRef(""), productSearchRef = useRef<HTMLInputElement>(null), paymentRef = useRef<HTMLSelectElement>(null), customerRef = useRef<HTMLButtonElement>(null), submittingRef = useRef(false), editingDocument = editingDocumentId ? data.documents.find(document => document.id === editingDocumentId) ?? null : null;
+  const productSearchRef = useRef<HTMLInputElement>(null), paymentRef = useRef<HTMLSelectElement>(null), customerRef = useRef<HTMLButtonElement>(null), submittingRef = useRef(false), editingDocument = editingDocumentId ? data.documents.find(document => document.id === editingDocumentId) ?? null : null;
   const wh = editingDocument ? data.warehouses.find(warehouse => warehouse.id === editingDocument.warehouseId) : preferredWarehouse(data.warehouses),
     details = lines.flatMap((l) => {
       const p = data.products.find((x) => x.id === l.productId);
@@ -1018,17 +1029,20 @@ function Pos({
     accounted = lines.map(l=>normalizeLine(data.products.find(p=>p.id===l.productId),l,"piecePrice")), total=invoiceDraftInvoiceTotal(accounted,"piecePrice"), state=split(total,tenders,invoiceAccounts(data,editingDocument)), payment=state.needsParty?"note":tenders[0].method, resetTenders=()=>setTenders([{method:"",amount:null}]), incomplete=!!state.reason||(state.needsParty&&!partyId),
     currentCustomer=partyId?data.parties.find(p=>p.id===partyId&&supportsPartyRole(p,"customer")):null,
     customerOptions=[...(editingDocument&&currentCustomer?.isArchived?[{value:currentCustomer.id,label:`${partyChoiceLabel(currentCustomer)} (${tr("مؤرشف")})`,search:currentCustomer.phone}]:[]),...data.parties.filter(p=>p.isArchived!==true&&supportsPartyRole(p,"customer")).map(p=>({value:p.id,label:partyChoiceLabel(p),search:p.phone}))];
-  const snapshot = () => JSON.stringify({ lines, tenders, partyId, priceMode });
-  const dirty = () => editingDocumentId ? snapshot() !== baseline.current : lines.length > 0 || partyId !== "" || (tenders.length>1 || tenders[0].method!=="") || invoiceDay !== "" || priceMode !== initialSaleUiState.priceMode;
-  const resetEditor = () => { clearPersistedSaleDraft(sessionStorage); setEditingDocumentId(null); setLines([]); setPartyId(""); resetTenders(); setInvoiceDay(""); setPriceMode(initialSaleUiState.priceMode); setSelectedLine(null); setQuery(""); baseline.current = ""; };
+  const baseline = useMemo(() => editingDocument ? JSON.stringify(saleEditorValues(editingDocument, data)) : "", [editingDocument, data]);
+  const contentChanged = () => JSON.stringify({ lines, tenders, partyId, priceMode }) !== baseline;
+  const dates = invoiceDayFields(invoiceDay, editingDocument);
+  const dateOnly = Boolean(editingDocument && dates.businessDate && !contentChanged());
+  const dirty = () => editingDocumentId ? Boolean(dates.businessDate) || contentChanged() : lines.length > 0 || partyId !== "" || (tenders.length>1 || tenders[0].method!=="") || invoiceDay !== "" || priceMode !== initialSaleUiState.priceMode;
+  const resetEditor = () => { clearPersistedSaleDraft(sessionStorage); sessionStorage.removeItem("conta:sale-editing-document"); setEditingDocumentId(null); setLines([]); setPartyId(""); resetTenders(); setInvoiceDay(""); setPriceMode(initialSaleUiState.priceMode); setSelectedLine(null); setQuery(""); };
   useEffect(() => { registerEditorGuard({ isEditing: () => Boolean(editingDocumentId) || dirty(), isDirty: dirty, discard: resetEditor }); return () => registerEditorGuard(null); });
   const loadDocument = async (document: DocumentRecord) => {
     if (!canEditSale || document.legacyKey || document.status !== "posted") { openDoc(document.id); return; }
     if (!await prepareEditorReplacement()) return;
-    const loadedLines = document.lines.map(line => restoreEntry(line,"piecePrice") || ({countUnit:"piece",forceUnit:"piece",packSnapshot:{size:0}, productId: String(line.productId), quantity: String(line.quantity), piecePrice: String(line.unitPrice), unitPrice: "", actualQuantity: "", ...storedInvoiceAmountDraft(line) }));
-    const loadedParts = restoredTenders(document,data), loadedParty = document.partyId ?? "", loadedMode = document.pricingMode ?? "retail";
-    setInvoiceDay(""); setLines(loadedLines); setTenders(loadedParts); setPartyId(loadedParty); setPriceMode(loadedMode); setEditingDocumentId(document.id); setSelectedLine(null); setQuery("");
-    baseline.current = JSON.stringify({ lines: loadedLines, tenders: loadedParts, partyId: loadedParty, priceMode: loadedMode }); clearEditRequest();
+    const loaded = saleEditorValues(document, data);
+    setInvoiceDay(""); setLines(loaded.lines); setTenders(loaded.tenders); setPartyId(loaded.partyId);
+    setPriceMode(loaded.priceMode); setEditingDocumentId(document.id); setSelectedLine(null); setQuery("");
+    clearEditRequest();
   };
   // A new parent request is the event; loading explicitly replaces every editor field.
   // eslint-disable-next-line react-hooks/exhaustive-deps, react-hooks/set-state-in-effect
@@ -1052,6 +1066,16 @@ function Pos({
 
   async function submit() {
     if (submittingRef.current || (editingDocumentId ? !canEditSale : !canCreateSale)) return;
+    if (dateOnly && editingDocument && dates.businessDate) {
+      submittingRef.current = true;
+      try {
+        if (!await confirmInvoiceDay(dates.businessDate, editingDocument, confirmAction, locale)) return;
+        const id = await run({ type: "sale.update", documentId: editingDocument.id, dateOnly: true, ...dates }, tr("تم حفظ تعديلات فاتورة البيع"));
+        resetEditor();
+        if (printAfterSave) requestPrint(id);
+      } finally { submittingRef.current = false; }
+      return;
+    }
     if(incomplete)return; try{validateInvoiceDraftAmounts(accounted,"piecePrice")}catch(error){setStockNotice(translateApiError(locale,error instanceof Error?error.message:tr("مجموع السطر غير صالح")));return}
     const validationProducts = editingDocument ? data.products.map(product => { const old = editingDocument.lines.find(line => line.productId === product.id); return { ...product, lastPurchaseCost: old ? old.costAtSale ?? null : product.lastPurchaseCost, stocks: { ...product.stocks, [wh?.id ?? ""]: Number(product.stocks[wh?.id ?? ""] ?? 0) + Number(old?.quantity ?? 0) } }; }) : data.products;
     const validation = validateSaleDraft(accounted, validationProducts, wh?.id, editingDocument?.invoiceDateVersion === 1 ? editingDocument.occurredAt.slice(0, 10) : editingDocument?.businessDate);
@@ -1063,7 +1087,7 @@ function Pos({
     }
     if (validation.warnings.length && !await confirmAction({title:tr("تنبيه البيع بأقل من التكلفة"),message:belowCostConfirmation(locale, validation.warnings),tone:"warning"})) return;
     if (payment === "note" ? !partyId : !payment) { (payment === "note" ? customerRef.current : paymentRef.current)?.focus(); return; }
-    if (!await confirmInvoiceDay(invoiceDay, editingDocumentId, confirmAction)) return;
+    if (!await confirmInvoiceDay(dates.businessDate, editingDocument, confirmAction, locale)) return;
     submittingRef.current = true;
     const resetSuccessfulDraft = () => {
       clearPersistedSaleDraft(sessionStorage);
@@ -1073,7 +1097,7 @@ function Pos({
     try { const wasEditing = Boolean(editingDocumentId), id = await run(
       {
         type: wasEditing ? "sale.update" : "sale.post",
-        ...(!wasEditing && invoiceDay ? { businessDate: invoiceDay } : {}),
+        ...dates,
         documentId: editingDocumentId,
         warehouseId: wh?.id,
         paymentMethod: payment,
@@ -1100,7 +1124,7 @@ function Pos({
     <div className={lines.length ? "invoice-preview has-items" : "invoice-preview"}><div className="erp-table-wrap invoice-preview-list"><table className="erp-table invoice-table" aria-label={tr("منتجات الفاتورة")}><colgroup><col style={{width:"38%"}}/><col style={{width:"14%"}}/><col style={{width:"17%"}}/><col style={{width:"19%"}}/><col style={{width:"12%"}}/></colgroup><thead><tr><th>{tr("الاسم")}</th><th>{tr("الكمية")}</th><th>{tr("السعر")}</th><th>{tr("المجموع")}</th><th>{tr("حذف")}</th></tr></thead><tbody>{details.map(({ l, p }) => <tr className={selectedLine === p.id ? "selected" : ""} onClick={() => setSelectedLine(p.id)} key={p.id}><td className="name-cell"><ProductName name={p.name}/></td><td className="num-cell"><MixedQuantity product={p} line={l} field="piecePrice" change={(next:DraftLine)=>setLines(prev=>prev.map(x=>x.productId===next.productId?next:x))}><Num ariaLabel={tr("الكمية")} value={l.quantity} onChange={value => updateSaleLine(p, { quantity: value })} /></MixedQuantity></td><td className="num-cell"><span className="price-entry" onBlur={()=>setLines(prev=>prev.map(x=>x.productId===l.productId&&x.priceTouched&&+x.piecePrice>0?lockPack(p,x,"piecePrice"):x))}><Num ariaLabel={tr("السعر")} value={l.piecePrice} onChange={value => updateSaleLine(p, { piecePrice: value })} /></span><PriceBasis product={p} line={l} field="piecePrice"/></td><td className="num-cell"><Num className="invoice-line-total-input" ariaLabel={tr("مجموع السطر")} value={l.lineTotal ?? invoiceDraftTotalText(normalizeLine(p,l,"piecePrice"),"piecePrice")} onChange={value=>updateSaleLine(p,{lineTotal:value})}/></td><td className="action-cell"><button type="button" className="row-delete" aria-label={tr("ui.deleteItem",{name:p.name})} onClick={event => { event.stopPropagation(); setLines(current => current.filter(item => item.productId !== p.id)); }}><X /></button></td></tr>)}{!details.length && <tr className="invoice-empty-row"><td colSpan={5}>{tr("الفاتورة فارغة")}</td></tr>}</tbody></table></div></div>
   </FramedSection>;
   const customerSelect = <SearchableSelect triggerRef={customerRef} value={partyId} onChange={setPartyId} placeholder={tr("اختر العميل")} searchPlaceholder={tr("ابحث باسم أو هاتف")} floating allowEmpty={payment !== "note"} variant="pos-customer" ariaLabel={tr("العميل")} options={customerOptions} />;
-  const checkout = <FramedSection title={tr("الدفع")} className="workspace-checkout"><div className="checkout-layout"><div className="checkout-body"><CompactPaymentSelector draft={tenders} setDraft={setTenders} hasLines={!!lines.length} selectRef={paymentRef} result={state} accounts={data.paymentAccounts} partyId={partyId} partyLabel={tr("العميل")} partyField={<><div className="pos-customer-compact" data-requirement-missing={lines.length>0&&payment==="note"&&!partyId?"true":undefined}>{customerSelect}</div>{canCreateCustomer&&<button ref={quickButton} type="button" className="pos-quick-customer-button" aria-label={tr("إضافة العميل")} title={tr("إضافة العميل")} onClick={() => setQuick(value => !value)}><Plus /></button>}</>}/><InvoiceAccountingDate day={invoiceDay} onChange={setInvoiceDay} document={editingDocument} />{quick&&canCreateCustomer && <QuickCustomer anchor={quickButton} run={run} cancel={() => setQuick(false)} onDone={id => { setPartyId(id); setQuick(false); }} />}<CheckoutInvoiceActions printAfterSave={printAfterSave} setPrintAfterSave={setPrintAfterSave} onDelete={voidSale} canDelete={!editingDocument||canDeleteSale} disabled={!editingDocument && !lines.length} /></div><div className="checkout-footer"><div className="total invoice-total"><span>{tr("الإجمالي")}</span><strong>{money(total)}</strong></div>{(editingDocumentId?canEditSale:canCreateSale)&&<BlockedAction reasons={lines.length?[...(!wh?[{id:"warehouse",label:tr("المخزن")}]:[]),...(payment==="note"&&!partyId?[{id:"customer",label:tr("العميل")}]:[]),...(state.reason?[{id:"payment",label:tr("وسيلة الدفع")}]:[])]:[]}><button className="primary wide" disabled={!lines.length || !wh || incomplete} onClick={() => void submit()}>{editingDocumentId ? tr("حفظ التعديلات") : tr("إتمام البيع")}</button></BlockedAction>}</div></div></FramedSection>;
+  const checkout = <FramedSection title={tr("الدفع")} className="workspace-checkout"><div className="checkout-layout"><div className="checkout-body"><CompactPaymentSelector draft={tenders} setDraft={setTenders} hasLines={!!lines.length} selectRef={paymentRef} result={state} accounts={data.paymentAccounts} partyId={partyId} partyLabel={tr("العميل")} partyField={<><div className="pos-customer-compact" data-requirement-missing={lines.length>0&&payment==="note"&&!partyId?"true":undefined}>{customerSelect}</div>{canCreateCustomer&&<button ref={quickButton} type="button" className="pos-quick-customer-button" aria-label={tr("إضافة العميل")} title={tr("إضافة العميل")} onClick={() => setQuick(value => !value)}><Plus /></button>}</>}/><InvoiceAccountingDate day={invoiceDay} onChange={setInvoiceDay} document={editingDocument} />{quick&&canCreateCustomer && <QuickCustomer anchor={quickButton} run={run} cancel={() => setQuick(false)} onDone={id => { setPartyId(id); setQuick(false); }} />}<CheckoutInvoiceActions printAfterSave={printAfterSave} setPrintAfterSave={setPrintAfterSave} onDelete={voidSale} canDelete={!editingDocument||canDeleteSale} disabled={!editingDocument && !lines.length} /></div><div className="checkout-footer"><div className="total invoice-total"><span>{tr("الإجمالي")}</span><strong>{money(total)}</strong></div>{(editingDocumentId?canEditSale:canCreateSale)&&<BlockedAction reasons={!dateOnly && lines.length?[...(!wh?[{id:"warehouse",label:tr("المخزن")}]:[]),...(payment==="note"&&!partyId?[{id:"customer",label:tr("العميل")}]:[]),...(state.reason?[{id:"payment",label:tr("وسيلة الدفع")}]:[])]:[]}><button className="primary wide" disabled={!dateOnly && (!lines.length || !wh || incomplete)} onClick={() => void submit()}>{editingDocumentId ? tr("حفظ التعديلات") : tr("إتمام البيع")}</button></BlockedAction>}</div></div></FramedSection>;
   return <section className="transaction-page"> {stockNotice && <div className="toast stock-toast">{stockNotice}</div>}<div className="transaction-workspace pos-workspace"><div className="workspace-discovery"><FramedSection title={tr("بحث المنتجات")} className="search-panel"><SearchProducts inputRef={productSearchRef} data={data} query={query} setQuery={setQuery} onPick={add} mode="sale" warehouseId={wh?.id} priceMode={priceMode} stockScope="selected-warehouse" collapseResultsWhenIdle /></FramedSection><InvoiceQuickBrowser title={tr("سجل الفواتير")} docs={historyDocuments} openDoc={id => { const document = data.documents.find(item => item.id === id); if (document) loadDocument(document); }} /></div>{invoice}{checkout}</div></section>;
 
 }
@@ -1117,10 +1141,17 @@ function PaymentAccountSelect({accounts,value,onChange,placeholder=tr("اختر 
   return <select ref={selectRef} {...props} className={`payment-account-select ${className}`.trim()} value={value??""} required={required} disabled={disabled} onChange={event=>onChange(event.target.value)}><option value="">{placeholder}</option>{options.map(account=><option key={account.id} value={account.id}>{account.name}{account.isArchived?` (${tr("مؤرشف")})`:""}</option>)}</select>
 }
 
-function confirmInvoiceDay(day: string, editing: string | null, confirmAction: ReturnType<typeof useAppConfirm>) {
+function confirmInvoiceDay(day: string | undefined, editing: DocumentRecord | null, confirmAction: ReturnType<typeof useAppConfirm>, locale: string) {
+  if (!day) return true;
+  if (editing) {
+    const previous = invoiceEffectiveDay(editing);
+    const message = locale === "fr"
+      ? `Modifier la date de la facture du ${previous} au ${day} ?`
+      : `هل تريد تغيير تاريخ الفاتورة من ${previous} إلى ${day}؟`;
+    return confirmAction({ tone: "warning", title: tr("invoice.accountingDate"), message, confirmLabel: tr("حفظ التعديلات") });
+  }
   const today = localBusinessDay();
-  if (editing || !day || day === today) return true;
-  return confirmAction({tone:"warning", title:tr("invoice.accountingDate"), message:tr("changes.confirmDate",{day,today})});
+  return day === today || confirmAction({tone:"warning", title:tr("invoice.accountingDate"), message:tr("changes.confirmDate",{day,today})});
 }
 
 function useCurrentShopDay() {
@@ -1143,7 +1174,11 @@ function useCurrentShopDay() {
 
 function InvoiceAccountingDate({ day, onChange, document }: { day: string; onChange: (day: string) => void; document: DocumentRecord | null }) {
   const today = useCurrentShopDay();
-  return <label className="invoice-accounting-date"><span>{tr("invoice.accountingDate")}</span><input type="date" dir="ltr" value={document ? invoiceEffectiveDay(document) : day || today} readOnly={Boolean(document)} onChange={event => onChange(event.target.value === localBusinessDay() ? "" : event.target.value)} /></label>;
+  return <label className="invoice-accounting-date">
+    <span>{tr("invoice.accountingDate")}</span>
+    <input type="date" dir="ltr" value={invoiceEditorDay(day, document, today)}
+      onChange={event => onChange(invoiceDayChoice(event.target.value, document, localBusinessDay()))} />
+  </label>;
 }
 function InvoiceEditorToolbar({ number: invoiceNumber, newInvoice, modes, scanner }: { number: string; newInvoice: () => void; modes?: ReactNode; scanner?: ReactNode }) {
   return <div className="invoice-editor-toolbar">
@@ -1185,22 +1220,25 @@ function Purchases({ data, run, openDoc, editRequest, clearEditRequest, requestP
   const [purchaseScannerEnabled, setPurchaseScannerEnabled] = useState(false);
   const [selectedLine, setSelectedLine] = useState<string | null>(null);
   const [editingDocumentId, setEditingDocumentId] = useSessionDraft<string | null>("purchase-editing-document", null), [printAfterSave, setPrintAfterSave] = useState(false);
-  const baseline = useRef(""), quickSupplierButton = useRef<HTMLButtonElement>(null), productSearchRef = useRef<HTMLInputElement>(null), paymentRef = useRef<HTMLSelectElement>(null), supplierRef = useRef<HTMLButtonElement>(null), warehouseRef = useRef<HTMLButtonElement>(null), submittingRef = useRef(false), editingDocument = editingDocumentId ? data.documents.find(document => document.id === editingDocumentId) ?? null : null;
+  const quickSupplierButton = useRef<HTMLButtonElement>(null), productSearchRef = useRef<HTMLInputElement>(null), paymentRef = useRef<HTMLSelectElement>(null), supplierRef = useRef<HTMLButtonElement>(null), warehouseRef = useRef<HTMLButtonElement>(null), submittingRef = useRef(false), editingDocument = editingDocumentId ? data.documents.find(document => document.id === editingDocumentId) ?? null : null;
   const defaultPurchaseWarehouseId=soleWarehouseId(data.warehouses), warehouseId=warehouseSelectionId(data.warehouses,warehouseDraft,Boolean(editingDocumentId));
   const details = lines.flatMap(line => { const product = data.products.find(p => p.id === line.productId); return product ? [{ line, product }] : []; });
   const accounted = lines.map(l=>normalizeLine(data.products.find(p=>p.id===l.productId),l,"unitPrice")), total=invoiceDraftInvoiceTotal(accounted,"unitPrice"), state=split(total,tenders,invoiceAccounts(data,editingDocument)), payment=state.needsParty?"note":tenders[0].method, resetTenders=()=>setTenders([{method:"",amount:null}]), incomplete=!!state.reason||(state.needsParty&&!partyId);
   const currentSupplier=partyId?data.parties.find(p=>p.id===partyId&&supportsPartyRole(p,"supplier")):null,supplierOptions=[...(editingDocument&&currentSupplier?.isArchived?[{value:currentSupplier.id,label:`${partyChoiceLabel(currentSupplier)} (${tr("مؤرشف")})`,search:currentSupplier.phone}]:[]),...data.parties.filter(p=>p.isArchived!==true&&supportsPartyRole(p,"supplier")).map(p=>({value:p.id,label:partyChoiceLabel(p),search:p.phone}))];
-  const snapshot = () => JSON.stringify({ lines, tenders, partyId, warehouseId });
-  const dirty = () => editingDocumentId ? snapshot() !== baseline.current : lines.length > 0 || partyId !== "" || warehouseId !== defaultPurchaseWarehouseId || (tenders.length>1 || tenders[0].method!=="") || invoiceDay !== "";
-  const resetEditor = () => { for(const key of ["purchase-lines","purchase-party","purchase-warehouse","purchase-payment","purchase-parts","purchase-business-date"])sessionStorage.removeItem(`conta:${key}`); setEditingDocumentId(null); setLines([]); setPartyId(""); setWarehouseId(""); resetTenders(); setInvoiceDay(""); setSelectedLine(null); setQuery(""); baseline.current = ""; };
+  const baseline = useMemo(() => editingDocument ? JSON.stringify(purchaseEditorValues(editingDocument, data)) : "", [editingDocument, data]);
+  const contentChanged = () => JSON.stringify({ lines, tenders, partyId, warehouseId }) !== baseline;
+  const dates = invoiceDayFields(invoiceDay, editingDocument);
+  const dateOnly = Boolean(editingDocument && dates.businessDate && !contentChanged());
+  const dirty = () => editingDocumentId ? Boolean(dates.businessDate) || contentChanged() : lines.length > 0 || partyId !== "" || warehouseId !== defaultPurchaseWarehouseId || (tenders.length>1 || tenders[0].method!=="") || invoiceDay !== "";
+  const resetEditor = () => { for(const key of ["purchase-lines","purchase-party","purchase-warehouse","purchase-payment","purchase-parts","purchase-business-date","purchase-editing-document"])sessionStorage.removeItem(`conta:${key}`); setEditingDocumentId(null); setLines([]); setPartyId(""); setWarehouseId(""); resetTenders(); setInvoiceDay(""); setSelectedLine(null); setQuery(""); };
   useEffect(() => { registerEditorGuard({ isEditing: () => Boolean(editingDocumentId) || dirty(), isDirty: dirty, discard: resetEditor }); return () => registerEditorGuard(null); });
   const loadDocument = async (document: DocumentRecord) => {
     if (!canEditPurchase || document.legacyKey || document.status !== "posted") { openDoc(document.id); return; }
     if (!await prepareEditorReplacement()) return;
-    const loadedLines = document.lines.map(line => restoreEntry(line,"unitPrice") || ({countUnit:"piece",forceUnit:"piece",packSnapshot:{size:0}, productId: String(line.productId), quantity: String(line.quantity), unitPrice: String(line.unitPrice), piecePrice: "", actualQuantity: "", ...storedInvoiceAmountDraft(line) }));
-    const loadedParts = restoredTenders(document,data), loadedParty = document.partyId ?? "", loadedWarehouse = document.warehouseId ?? "";
-    setInvoiceDay(""); setLines(loadedLines); setTenders(loadedParts); setPartyId(loadedParty); setWarehouseId(loadedWarehouse); setEditingDocumentId(document.id); setSelectedLine(null); setQuery("");
-    baseline.current = JSON.stringify({ lines: loadedLines, tenders: loadedParts, partyId: loadedParty, warehouseId: loadedWarehouse }); clearEditRequest();
+    const loaded = purchaseEditorValues(document, data);
+    setInvoiceDay(""); setLines(loaded.lines); setTenders(loaded.tenders); setPartyId(loaded.partyId);
+    setWarehouseId(loaded.warehouseId); setEditingDocumentId(document.id); setSelectedLine(null); setQuery("");
+    clearEditRequest();
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps, react-hooks/set-state-in-effect
   useEffect(() => { const document = editRequest ? data.documents.find(item => item.id === editRequest) : null; if (document) loadDocument(document); }, [editRequest]);
@@ -1216,16 +1254,26 @@ function Purchases({ data, run, openDoc, editRequest, clearEditRequest, requestP
   const newInvoice = async () => { if (!dirty() || await confirmAction({message:tr("لديك تغييرات غير محفوظة. هل تريد بدء فاتورة جديدة؟")})) { resetEditor(); requestAnimationFrame(()=>productSearchRef.current?.focus()); } };
   async function submit() {
     if (submittingRef.current || (editingDocumentId ? !canEditPurchase : !canCreatePurchase)) return;
+    if (dateOnly && editingDocument && dates.businessDate) {
+      submittingRef.current = true;
+      try {
+        if (!await confirmInvoiceDay(dates.businessDate, editingDocument, confirmAction, locale)) return;
+        const id = await run({ type: "purchase.update", documentId: editingDocument.id, dateOnly: true, ...dates }, tr("تم حفظ تعديلات فاتورة الشراء"));
+        resetEditor();
+        if (printAfterSave) requestPrint(id);
+      } finally { submittingRef.current = false; }
+      return;
+    }
     if(incomplete)return; try{validateInvoiceDraftAmounts(accounted,"unitPrice")}catch(error){showTransientNotice(translateApiError(locale,error instanceof Error?error.message:tr("مجموع السطر غير صالح")));return}
     if (payment === "note" && !partyId) { supplierRef.current?.focus(); return; }
     if (!warehouseId) { warehouseRef.current?.focus(); return; }
     if (!lines.length) { productSearchRef.current?.focus(); return; }
     if (payment !== "note" && !payment) { paymentRef.current?.focus(); return; }
-    if (!await confirmInvoiceDay(invoiceDay, editingDocumentId, confirmAction)) return;
+    if (!await confirmInvoiceDay(dates.businessDate, editingDocument, confirmAction, locale)) return;
     submittingRef.current = true;
     try {
     const wasEditing = Boolean(editingDocumentId);
-    const id = await run({ type: wasEditing ? "purchase.update" : "purchase.post", ...(!wasEditing && invoiceDay ? { businessDate: invoiceDay } : {}), documentId: editingDocumentId, partyId, warehouseId, paymentMethod: payment, tenders:state.allocations,lines: accounted.map((line,i) => ({entry:lockPack(data.products.find(p=>p.id===lines[i].productId),lines[i],"unitPrice"),productId: line.productId, quantity: val(line.quantity), unitPrice: val(line.unitPrice), ...invoiceDraftAmountPayload(line,"unitPrice") })) }, wasEditing ? tr("تم حفظ تعديلات فاتورة الشراء") : tr("تم اعتماد فاتورة الشراء"));
+    const id = await run({ type: wasEditing ? "purchase.update" : "purchase.post", ...dates, documentId: editingDocumentId, partyId, warehouseId, paymentMethod: payment, tenders:state.allocations,lines: accounted.map((line,i) => ({entry:lockPack(data.products.find(p=>p.id===lines[i].productId),lines[i],"unitPrice"),productId: line.productId, quantity: val(line.quantity), unitPrice: val(line.unitPrice), ...invoiceDraftAmountPayload(line,"unitPrice") })) }, wasEditing ? tr("تم حفظ تعديلات فاتورة الشراء") : tr("تم اعتماد فاتورة الشراء"));
     resetEditor();
     if (printAfterSave) requestPrint(id);
     } finally { submittingRef.current = false; }
@@ -1233,7 +1281,7 @@ function Purchases({ data, run, openDoc, editRequest, clearEditRequest, requestP
   return <section className="transaction-page"><div className="transaction-workspace purchase-workspace">
     <div className="workspace-discovery"><FramedSection title={tr("بحث المنتجات")} className="search-panel"><SearchProducts inputRef={productSearchRef} data={data} query={query} setQuery={setQuery} onPick={pick} mode="purchase" warehouseId={warehouseId} collapseResultsWhenIdle /></FramedSection><InvoiceQuickBrowser title={tr("سجل فواتير الشراء")} docs={historyDocuments} openDoc={id => { const document = data.documents.find(item => item.id === id); if (document) loadDocument(document); }} /></div>
     <FramedSection title={tr("فاتورة الشراء")} className="invoice-card workspace-invoice"><InvoiceEditorToolbar number={editingDocument ? displayDocumentNumber(editingDocument) : String(data.nextDocumentSequences.purchase)} newInvoice={newInvoice} scanner={<BarcodeScanner products={activeProducts(data.products)} onScan={pick} enabled={purchaseScannerEnabled} onEnabledChange={setPurchaseScannerEnabled} />} /><div className={lines.length ? "invoice-preview has-items" : "invoice-preview"}><div className="erp-table-wrap invoice-preview-list"><table className="erp-table invoice-table" aria-label={tr("منتجات فاتورة الشراء")}><colgroup><col style={{width:"38%"}}/><col style={{width:"14%"}}/><col style={{width:"17%"}}/><col style={{width:"19%"}}/><col style={{width:"12%"}}/></colgroup><thead><tr><th>{tr("الاسم")}</th><th>{tr("الكمية")}</th><th>{tr("سعر الشراء")}</th><th>{tr("المجموع")}</th><th>{tr("حذف")}</th></tr></thead><tbody>{details.map(({line, product}) => <tr key={product.id} onClick={() => setSelectedLine(product.id)} className={selectedLine === product.id ? "selected" : ""}><td className="name-cell"><ProductName name={product.name}/></td><td className="num-cell"><MixedQuantity product={product} line={line} field="unitPrice" change={(next:DraftLine)=>setLines(prev=>prev.map(x=>x.productId===next.productId?next:x))}><Num ariaLabel={tr("الكمية")} value={line.quantity} onChange={value => updatePurchaseLine(product, { quantity: value })} /></MixedQuantity></td><td className="num-cell"><span className="price-entry" onBlur={()=>setLines(prev=>prev.map(x=>x.productId===line.productId&&x.priceTouched&&+x.unitPrice>0?lockPack(product,x,"unitPrice"):x))}><Num ariaLabel={tr("السعر")} value={line.unitPrice} onChange={value => updatePurchaseLine(product, { unitPrice: value })} /></span><PriceBasis product={product} line={line} field="unitPrice"/></td><td className="num-cell"><Num className="invoice-line-total-input" ariaLabel={tr("مجموع السطر")} value={line.lineTotal ?? invoiceDraftTotalText(normalizeLine(product,line,"unitPrice"),"unitPrice")} onChange={value=>updatePurchaseLine(product,{lineTotal:value})}/></td><td className="action-cell"><button type="button" className="row-delete" aria-label={tr("ui.deleteItem",{name:product.name})} onClick={event => { event.stopPropagation(); setLines(current => current.filter(item => item.productId !== product.id)); }}><X /></button></td></tr>)}{!details.length && <tr className="invoice-empty-row"><td colSpan={5}>{tr("الفاتورة فارغة")}</td></tr>}</tbody></table></div></div></FramedSection>
-    <FramedSection title={tr("الدفع")} className="workspace-checkout purchase-checkout"><div className="checkout-layout"><div className="checkout-body purchase-details"><CompactPaymentSelector draft={tenders} setDraft={setTenders} hasLines={!!lines.length} selectRef={paymentRef} result={state} accounts={data.paymentAccounts} partyId={partyId} partyLabel={tr("المورد")} partyField={<><div className="purchase-supplier" data-requirement-missing={lines.length>0&&payment==="note"&&!partyId?"true":undefined}><SearchableSelect triggerRef={supplierRef} value={partyId} onChange={setPartyId} placeholder={tr("اختر المورد")} searchPlaceholder={tr("ابحث باسم المورد أو رقم الهاتف")} floating allowEmpty={payment !== "note"} options={supplierOptions} /></div>{canCreateSupplier&&<button ref={quickSupplierButton} type="button" className="pos-quick-customer-button" aria-label={tr("إضافة المورد")} title={tr("إضافة المورد")} onClick={() => setQuickSupplier(value => !value)}><Plus /></button>}</>}/><InvoiceAccountingDate day={invoiceDay} onChange={setInvoiceDay} document={editingDocument} />{quickSupplier&&canCreateSupplier && <QuickSupplier anchor={quickSupplierButton} run={run} cancel={() => setQuickSupplier(false)} onDone={id => { setPartyId(id); setQuickSupplier(false); }} />}<CheckoutInvoiceActions printAfterSave={printAfterSave} setPrintAfterSave={setPrintAfterSave} onDelete={deletePurchase} canDelete={!editingDocument||canDeletePurchase} disabled={!editingDocument && !lines.length} /><label data-requirement-missing={lines.length>0&&!warehouseId?"true":undefined}>{tr("مخزن الاستلام")}<SearchableSelect triggerRef={warehouseRef} value={warehouseId} onChange={setWarehouseId} placeholder={tr("اختر المخزن")} searchPlaceholder={tr("ابحث عن مخزن")} floating options={activeWarehouses(data.warehouses).map(w => ({ value: w.id, label: w.name }))} /></label>{canCreateWarehouse&&<button className="link purchase-add-warehouse" onClick={() => setAddingWh(!addingWh)}><Plus />  {tr("إضافة مخزن")}</button>}{addingWh&&canCreateWarehouse && <InlineCreate label={tr("اسم المخزن")} onSave={async name => { await run({ type: "warehouse.create", name }, tr("تمت إضافة المخزن")); setAddingWh(false); }} />}</div><div className="checkout-footer"><div className="total invoice-total"><span>{tr("الإجمالي")}</span><strong>{money(total)}</strong></div>{(editingDocumentId?canEditPurchase:canCreatePurchase)&&<BlockedAction reasons={lines.length?[...(!warehouseId?[{id:"warehouse",label:tr("مخزن الاستلام")}]:[]),...(payment==="note"&&!partyId?[{id:"supplier",label:tr("المورد")}]:[]),...(state.reason?[{id:"payment",label:tr("وسيلة الدفع")}]:[])]:[]}><button className="primary wide" disabled={!warehouseId || !lines.length || incomplete} onClick={() => void submit()}>{editingDocumentId ? tr("حفظ التعديلات") : tr("إتمام الشراء")}</button></BlockedAction>}</div></div></FramedSection>
+    <FramedSection title={tr("الدفع")} className="workspace-checkout purchase-checkout"><div className="checkout-layout"><div className="checkout-body purchase-details"><CompactPaymentSelector draft={tenders} setDraft={setTenders} hasLines={!!lines.length} selectRef={paymentRef} result={state} accounts={data.paymentAccounts} partyId={partyId} partyLabel={tr("المورد")} partyField={<><div className="purchase-supplier" data-requirement-missing={lines.length>0&&payment==="note"&&!partyId?"true":undefined}><SearchableSelect triggerRef={supplierRef} value={partyId} onChange={setPartyId} placeholder={tr("اختر المورد")} searchPlaceholder={tr("ابحث باسم المورد أو رقم الهاتف")} floating allowEmpty={payment !== "note"} options={supplierOptions} /></div>{canCreateSupplier&&<button ref={quickSupplierButton} type="button" className="pos-quick-customer-button" aria-label={tr("إضافة المورد")} title={tr("إضافة المورد")} onClick={() => setQuickSupplier(value => !value)}><Plus /></button>}</>}/><InvoiceAccountingDate day={invoiceDay} onChange={setInvoiceDay} document={editingDocument} />{quickSupplier&&canCreateSupplier && <QuickSupplier anchor={quickSupplierButton} run={run} cancel={() => setQuickSupplier(false)} onDone={id => { setPartyId(id); setQuickSupplier(false); }} />}<CheckoutInvoiceActions printAfterSave={printAfterSave} setPrintAfterSave={setPrintAfterSave} onDelete={deletePurchase} canDelete={!editingDocument||canDeletePurchase} disabled={!editingDocument && !lines.length} /><label data-requirement-missing={lines.length>0&&!warehouseId?"true":undefined}>{tr("مخزن الاستلام")}<SearchableSelect triggerRef={warehouseRef} value={warehouseId} onChange={setWarehouseId} placeholder={tr("اختر المخزن")} searchPlaceholder={tr("ابحث عن مخزن")} floating options={activeWarehouses(data.warehouses).map(w => ({ value: w.id, label: w.name }))} /></label>{canCreateWarehouse&&<button className="link purchase-add-warehouse" onClick={() => setAddingWh(!addingWh)}><Plus />  {tr("إضافة مخزن")}</button>}{addingWh&&canCreateWarehouse && <InlineCreate label={tr("اسم المخزن")} onSave={async name => { await run({ type: "warehouse.create", name }, tr("تمت إضافة المخزن")); setAddingWh(false); }} />}</div><div className="checkout-footer"><div className="total invoice-total"><span>{tr("الإجمالي")}</span><strong>{money(total)}</strong></div>{(editingDocumentId?canEditPurchase:canCreatePurchase)&&<BlockedAction reasons={!dateOnly && lines.length?[...(!warehouseId?[{id:"warehouse",label:tr("مخزن الاستلام")}]:[]),...(payment==="note"&&!partyId?[{id:"supplier",label:tr("المورد")}]:[]),...(state.reason?[{id:"payment",label:tr("وسيلة الدفع")}]:[])]:[]}><button className="primary wide" disabled={!dateOnly && (!warehouseId || !lines.length || incomplete)} onClick={() => void submit()}>{editingDocumentId ? tr("حفظ التعديلات") : tr("إتمام الشراء")}</button></BlockedAction>}</div></div></FramedSection>
   </div></section>;
 
 }
@@ -1577,7 +1625,7 @@ function PartyPage({party,data,openDoc,run,editRequest,clearEditRequest,register
   const canDeletePayment = !archived && canDeleteLegacy;
   // Native legacy payment/settlement/offset records remain visible so old installations can safely unwind them.
   const kinds=["return","payment","settlement","offset","party-opening"];
-  const docs=data.documents.filter(d=>d.partyId===party.id&&(kinds.includes(d.kind) || (d.kind === "sale" && (customer || trader)) || (d.kind === "purchase" && (!customer || trader)))&&(!from||d.occurredAt.slice(0,10)>=from)&&(!to||d.occurredAt.slice(0,10)<=to));
+  const docs=data.documents.filter(d=>d.partyId===party.id&&(kinds.includes(d.kind) || (d.kind === "sale" && (customer || trader)) || (d.kind === "purchase" && (!customer || trader)))&&(!from||invoiceEffectiveDay(d)>=from)&&(!to||invoiceEffectiveDay(d)<=to));
   const paymentBaseline=useRef(""),paymentSnapshot=()=>JSON.stringify({amount,paymentMethod,direction,note,businessDate:paymentBusinessDate}),paymentDirty=()=>editingPaymentId?paymentSnapshot()!==paymentBaseline.current:Boolean(amount||paymentMethod||note||paymentBusinessDate!==today);
   const resetPaymentEditor=()=>{setEditingPaymentId(null);setAmount("");setNote("");setPaymentMethod("");setDirection("receive");setPaymentBusinessDate(localBusinessDay());paymentBaseline.current=""};
   const loadPayment=(document:DocumentRecord)=>{if(!canManagePartyPayment(document,canEditPayment)){openDoc(document.id);return false}const historicalAccount=data.paymentAccounts.find(account=>account.id===document.paymentMethod||account.code===document.paymentMethod),values={amount:String(document.cashAmount??document.total),paymentMethod:historicalAccount?.id??"",direction:document.partyCashDirection,note:String((document as DocumentRecord&{note?:string|null}).note??""),businessDate:invoiceHistoryDisplayDay(document)};setEditingPaymentId(document.id);setAmount(values.amount);setPaymentMethod(values.paymentMethod);setDirection(values.direction);setNote(values.note);setPaymentBusinessDate(values.businessDate);paymentBaseline.current=JSON.stringify(values);return true};

@@ -5,7 +5,7 @@ import {postPartyOpening,updatePartyOpening,voidPartyOpening} from "../../../lib
 import {handlePayrollCommand} from "../../../lib/payroll.ts";
 import {resolveInvoiceLineTotal,sumInvoiceLineTotals} from "../../invoice-line-amount.ts";
 import { expenseBusinessDate, expenseEditDateTime, expensePostDateTime } from "../../expense-date-time.ts";
-import { assertInvoiceDateUnchanged, invoiceCreateDateTime } from "../../../lib/invoice-dates.ts";
+import { invoiceDateCorrection, invoiceCreateDateTime } from "../../../lib/invoice-dates.ts";
 import { datedOperationFields, operationCreateDates, operationEditDates } from "../../../lib/operation-dates.ts";
 import { nextOpeningCorrectionSequence, selectLatestOpeningCorrection } from "../../opening-correction-order.ts";
 import { requireValidLicense } from "../../../lib/license.ts";
@@ -314,6 +314,16 @@ async function productsForUpdate(db: Db, session: ClientSession, input: Line[], 
   for(const product of found)if(product.isArchived===true&&!originalProductIds.has(String(product.id)))throw new CommandError("لا يمكن إضافة منتج محذوف إلى فاتورة",409);
   return new Map(found.map(product=>[String(product.id),product]));
 }
+// Called inside the same write transaction as the invoice. Voided sales
+// still own their daily numbers. Never renumber another invoice.
+async function nextSaleDayNumber(db: Db, session: ClientSession, businessDate: string) {
+  const latest = await db.collection("documents").find({ kind: "sale", businessDate }, { session })
+    .sort({ dailySequence: -1 }).limit(1).next();
+  const next = Number(latest?.dailySequence ?? 0) + 1;
+  if (!Number.isSafeInteger(next) || next < 1) throw new CommandError("تعذر ترقيم مبيعات هذا اليوم", 409);
+  return next;
+}
+
 async function invoiceUpdateRefs(db:Db,session:ClientSession,body:Input,original:Record<string,unknown>,requireParty:boolean){
   const warehouseId=text(body.warehouseId),partyId=text(body.partyId),originalWarehouseId=String(original.warehouseId??""),originalPartyId=String(original.partyId??"");
   const warehouse=warehouseId?await warehouses(db).findOne({_id:warehouseId,...(warehouseId===originalWarehouseId?{}:{isArchived:{$ne:true}})},{session}):null;
@@ -934,8 +944,27 @@ async function executeCommand(db: Db, session: ClientSession, body: Input) {
     const original = await db.collection("documents").findOne({ id: documentId, kind, status: "posted" }, { session });
     if (!original) throw new CommandError("الفاتورة غير موجودة أو غير قابلة للتعديل", 404);
     if (original.legacyKey) throw new CommandError("الفواتير المرحلة متاحة للعرض فقط", 409);
-    assertInvoiceDateUnchanged(body.businessDate, original);
+    if (body.expectedRevision !== undefined && body.expectedRevision !== Number(original.revision ?? 0)) {
+      throw new CommandError("تغيّرت الفاتورة منذ فتحها. أعد فتحها قبل التعديل.", 409);
+    }
+    const correction = invoiceDateCorrection(body.businessDate, original);
     if (isSale && await db.collection("documents").findOne({ kind: "return", status: "posted", parentDocumentId: documentId }, { session })) throw new CommandError("لا يمكن تعديل هذه الفاتورة القديمة لوجود حركة تاريخية مرتبطة بها.", 409);
+    const dateFields = correction ? {
+      ...correction,
+      ...(isSale && (original.businessDate !== correction.businessDate || !original.dailySequence)
+        ? { dailySequence: await nextSaleDayNumber(db, session, correction.businessDate) } : {}),
+    } : {};
+    if (body.dateOnly === true) {
+      // Correcting the day is not a return and re-sale. Keep every original
+      // payment, product cost, stock movement and counterparty balance intact.
+      if (!correction || Object.keys(body).some(key => !["type", "documentId", "dateOnly", "expectedRevision", "businessDate"].includes(key))) {
+        throw new CommandError("طلب تصحيح تاريخ الفاتورة غير صالح");
+      }
+      await db.collection("documents").updateOne({ id: documentId, kind, status: "posted" }, {
+        $set: { ...dateFields, updatedAt: new Date(), revision: Number(original.revision ?? 0) + 1 },
+      }, { session });
+      return documentId;
+    }
     const input = lines(body), paymentMethod = text(body.paymentMethod);
     const updateBody={...body,warehouseId:isSale?original.warehouseId:body.warehouseId};
     const { warehouse, party, warehouseId, partyId } = await invoiceUpdateRefs(db, session, updateBody, original, paymentMethod === "note");
@@ -977,7 +1006,7 @@ async function executeCommand(db: Db, session: ClientSession, body: Input) {
     await reverseInvoicePayment(db, session, original, kind);
     const partyEffect = party ? (isSale ? dueTotal : -dueTotal) : 0;
     const snapshot = party ? await applyPartyNetDelta(db, session, partyId, partyEffect) : null;
-    const revised = { partyId: partyId || null, partyName: party?.name ?? (isSale ? "بيع مباشر" : "شراء مباشر"), warehouseId, warehouseName: warehouse.name, paymentMethod, ...(Array.isArray(body.tenders)||Array.isArray(original.tenders)?{tenders}:{}), total, paidTotal, cashAmount: paidTotal, dueTotal, lines: calculated, ...(snapshot ? { partyBalanceBefore: snapshot.before, partyBalanceDelta: snapshot.delta, partyBalanceAfter: snapshot.after } : {}), ...(isSale ? { pricingMode: body.pricingMode === "wholesale" ? "wholesale" : "retail" } : {}), updatedAt: new Date(), revision: Number(original.revision ?? 0) + 1 };
+    const revised = { ...dateFields, partyId: partyId || null, partyName: party?.name ?? (isSale ? "بيع مباشر" : "شراء مباشر"), warehouseId, warehouseName: warehouse.name, paymentMethod, ...(Array.isArray(body.tenders)||Array.isArray(original.tenders)?{tenders}:{}), total, paidTotal, cashAmount: paidTotal, dueTotal, lines: calculated, ...(snapshot ? { partyBalanceBefore: snapshot.before, partyBalanceDelta: snapshot.delta, partyBalanceAfter: snapshot.after } : {}), ...(isSale ? { pricingMode: body.pricingMode === "wholesale" ? "wholesale" : "retail" } : {}), updatedAt: new Date(), revision: Number(original.revision ?? 0) + 1 };
     await db.collection("documents").updateOne({ id: documentId, status: "posted" }, { $set: revised, ...(!snapshot ? { $unset: { partyBalanceBefore: "", partyBalanceDelta: "", partyBalanceAfter: "" } } : {}) }, { session });
     await postTenders(db,session,{...original,...revised},kind,tenders);
     if(partyId===String(original.partyId??""))await preserveHistoricalPartyArchiveIfBalanced(db,session,partyId,preserveOriginalPartyArchive,originalPartyArchivedAt);
@@ -1015,7 +1044,7 @@ async function executeCommand(db: Db, session: ClientSession, body: Input) {
     const {paid:paidTotal,due,tenders}=await resolveTenders(db,session,body,total),cashAmount=paidTotal,partyDelta=isSale?due:-due;
     if (due && !party) throw new CommandError(isSale ? "اختر عميلاً عند وجود مبلغ مستحق" : "اختر موردًا عند وجود مبلغ مستحق");
     const invoiceDate = invoiceCreateDateTime(body.businessDate), { businessDate } = invoiceDate;
-    const dailySequence = isSale ? (Number((await db.collection("documents").find({ kind: "sale", businessDate }, { session }).sort({ dailySequence: -1 }).limit(1).next())?.dailySequence ?? 0) + 1) : undefined;
+    const dailySequence = isSale ? await nextSaleDayNumber(db, session, businessDate) : undefined;
     const pricingMode = body.pricingMode === "wholesale" ? "wholesale" : "retail";
     const snapshot = partyDelta ? await applyPartyNetDelta(db, session, partyId, partyDelta) : null;
     const doc = { ...await numberedDocument(db, session, isSale ? "sale" : "purchase", isSale ? "SAL" : "PUR"), ...invoiceDate, revision: 0, ...(isSale ? { dailySequence, pricingMode } : {}), partyId: partyId || null, partyName: party?.name ?? (isSale ? "بيع مباشر" : "شراء مباشر"), warehouseId, warehouseName: warehouse.name, destinationWarehouseId: null, destinationWarehouseName: null, parentDocumentId: null, paymentMethod, ...(Array.isArray(body.tenders)?{tenders}:{}), title: null, total, dueTotal: due, paidTotal, cashAmount, ...(snapshot ? { partyBalanceBefore:snapshot.before, partyBalanceDelta:snapshot.delta, partyBalanceAfter:snapshot.after } : {}), lines: calculated };

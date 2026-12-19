@@ -62,7 +62,7 @@ jobs:
       - run: npm run desktop:test-server
       - run: npm run desktop:dist:win
       - run: npm run desktop:test-packaged
-      # Use the known 0.1.34 installer while its GitHub artifact is retained.
+      # Use the known 0.1.35 installer while its GitHub artifact is retained.
       # Later builds continue to assert the fixed profile, paths and uninstall key.
       - name: Check retained Windows baseline
         id: baseline
@@ -73,8 +73,8 @@ jobs:
         if: steps.baseline.outputs.available == 'yes'
         uses: actions/download-artifact@v7
         with:
-          name: AlKarna-Windows-x64-941
-          run-id: 50391711020
+          name: AlKarna-Windows-x64-942
+          run-id: 50411523012
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/previous-alkarna
       - name: Verify AlKarna in-place upgrade and reinstall on a clean Windows runner
@@ -101,9 +101,9 @@ jobs:
           }
           $key = $null
           if (Test-Path -LiteralPath $previous) {
-            if ((Get-FileHash -LiteralPath $previous).Hash -ne 'E2765550633ED39E63F797F55667F6D4384FBEDD8D48D790A4C63FB00C815509') { throw 'Unexpected baseline hash' }
-            $key = Install-AlKarna $previous '0.1.34'
-            Write-Host "Existing 0.1.34 installation verified"
+            if ((Get-FileHash -LiteralPath $previous).Hash -ne 'C063461AFD3E8A38BCBBCE4600C63A4EB912A21C95709182A0E0E80317BE2C3B') { throw 'Unexpected baseline hash' }
+            $key = Install-AlKarna $previous '0.1.35'
+            Write-Host "Existing 0.1.35 installation verified"
           }
           $id = [guid]::NewGuid().ToString()
           $markers = @('data\alkarna.sqlite','data\alkarna.sqlite-wal','config\license.alkarna-license','config\install-v7.bin','printing-settings.json')

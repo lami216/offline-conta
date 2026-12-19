@@ -54,6 +54,37 @@ test('changes projection excludes ordinary posts, paginates after filtering and 
   assert.equal((await journal()).length,5);
 });
 
+test('date corrections capture effective invoice days and filter by the edit clock for modern and legacy sales and purchases', async () => {
+  const { localShopDay } = await import('../lib/invoice-dates.ts');
+  const actor = { type:'owner', id:'owner', name:'Synthetic owner' };
+  const documents = db.collection('documents');
+  const stamp = '2018-02-28T23:59:59.000Z';
+  const start = new Date();
+  for (const kind of ['sale', 'purchase']) for (const legacy of [false, true]) {
+    const id = kind + (legacy ? '-legacy' : '-modern');
+    const source = {id,kind,status:'posted',number:id,occurredAt:stamp,createdAt:stamp,revision:1,
+      ...(legacy ? {businessDate:'1999-01-01'} : {businessDate:'2018-02-21',invoiceDateVersion:1,recordedAt:stamp})};
+    await documents.insertOne(source);
+    const update = values => activity.activityMutation(db,kind+'.update',{documentId:id},actor,
+      () => documents.updateOne({id},{$set:values}));
+    await update({businessDate:'2020-02-29',revision:2,invoiceDateVersion:1});
+    await update({revision:3});
+    const result = await read({scope:'changes',action:kind+'.update',search:id,export:'1',
+      from:localShopDay(start),to:localShopDay()});
+    assert.equal(result.status,200);
+    assert.equal(result.body.total,1);
+    const row = result.body.rows[0], change = row.changes.find(c => c.entityId === id);
+    assert.equal(row.businessDate,'2020-02-29');
+    assert(Date.parse(row.recordedAt) >= start.getTime());
+    assert.equal(change.before.businessDate,legacy ? '2018-02-28' : '2018-02-21');
+    assert.equal(change.after.businessDate,'2020-02-29');
+    assert.equal(change.before.occurredAt,stamp);
+    assert.equal(change.after.occurredAt,stamp);
+    if (legacy) assert.equal(change.before.recordedAt,undefined);
+  }
+  assert.equal((await read({scope:'changes',from:'2018-01-01',to:'2020-12-31'})).body.total,0);
+});
+
 test('real POST journals one committed operation with real actor/time and curated before/after; retry does not repeat it',async()=>{
   const started=Date.now(),body=purchase(),key=randomUUID(),id=await ok(body,{key}),rows=await journal();
   assert.equal(rows.length,1);const event=rows[0];

@@ -36,6 +36,8 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   const partyId = await command({ type: "trader.create", name: partyName, phone: "00007913" });
   const productId = await command({ type: "product.create", name: productName, piecePrice: 25 });
   const dates = { purchase: "2025-10-10", sale: "2025-10-11" }, stored = {};
+  const corrected = { purchase: "2025-10-09", sale: "2025-10-12" };
+  const printedDay = day => day.split("-").reverse().join("/");
   let layouts;
   await evaluate('window.__smokeNotesReadMode=false;window.__smokeSetLocale("ar")');
   for (const kind of ["purchase", "sale"]) {
@@ -70,6 +72,37 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     assert(Date.parse(stored[kind].recordedAt) >= started, "Real event time is the actual save time");
     const receipt = await query("/api/reports?type=" + (kind === "sale" ? "sales" : "purchases") + "&from=" + dates[kind] + "&to=" + dates[kind] + "&productId=" + productId);
     assert(receipt.rows.some(row => row.documentId === stored[kind].id));
+
+    // Open an already saved invoice through its history row, not the draft or a direct command.
+    const original = stored[kind];
+    const dayField = workspace + " .invoice-accounting-date input";
+    const dateValue = () => evaluate(`document.querySelector(${JSON.stringify(dayField)})?.value`);
+    const waitNewDraft = () => until(async () => await evaluate(`!window.__payrollBusy && !document.querySelector(${JSON.stringify(row)})`) && await dateValue() === localShopDay(), kind + " resets to today's date");
+    await waitNewDraft();
+    await click(workspace + " .quick-invoice-head button[aria-pressed]");
+    const savedRow = `[...document.querySelectorAll(${JSON.stringify(workspace + " .quick-invoice-list tbody tr")})].find(r => r.children[0]?.textContent.trim() === ${JSON.stringify(String(original.sequence ?? original.number))})`;
+    await until(() => evaluate(`Boolean(${savedRow})`),kind + " saved row");
+    await evaluate(`(${savedRow}).click()`);
+    await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(row)}))`),kind + " editable saved invoice");
+    assert.equal(await dateValue(), dates[kind]);
+    assert(await evaluate(`document.querySelector(${JSON.stringify(dayField)}).matches(":enabled:not([readonly])")`));
+    await fill(dayField, corrected[kind]);
+    await click(workspace + " .checkout-footer button.primary.wide");
+    await until(() => evaluate('Boolean(document.querySelector(".app-confirm-actions button.warn"))'), kind + " date correction confirmation");
+    const warning = await evaluate('document.querySelector(".app-confirm-dialog").textContent');
+    assert(warning.includes(dates[kind]) && warning.includes(corrected[kind]), "Confirmation identifies both accounting dates");
+    await screenshot("invoice-date-correction-" + kind + "-ar", 1280);
+    await click(".app-confirm-actions button.warn");
+    await waitNewDraft();
+    const edited = await database.collection("documents").findOne({ id: original.id });
+    assert.equal(edited.businessDate, corrected[kind]);
+    for (const key of ["number", "sequence", "occurredAt", "recordedAt", "createdAt", "total", "paidTotal", "dueTotal"]) {
+      assert.equal(edited[key], original[key], kind + " date-only edit preserves " + key);
+    }
+    for (const day of [dates[kind], corrected[kind]]) {
+      const report = await query("/api/reports?type=" + (kind === "sale" ? "sales" : "purchases") + "&from=" + day + "&to=" + day + "&productId=" + productId);
+      assert.equal(report.rows.some(item => item.documentId === original.id), day === corrected[kind], "Report respects corrected " + kind + " date");
+    }
   }
   assert.equal(stored.sale.lines[0].costAtSale, 10);
   assert.equal((await database.collection("products").findOne({ id: productId })).stocks[warehouse.id], 1);
@@ -81,13 +114,17 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     assert((await query("/api/history?resource=documents&q=" + encodeURIComponent(reference))).rows.some(row => row.id === paymentId));
   }
   await command({type:"sale.update",documentId:stored.sale.id,warehouseId:warehouse.id,partyId,paymentMethod:"note",lines:[{productId,quantity:1,piecePrice:27}]});
+  assert.equal((await database.collection("documents").findOne({id:stored.sale.id})).businessDate, corrected.sale, "An ordinary edit must keep the corrected day");
   await command({type:"sale.void",documentId:stored.sale.id});
   assert.equal((await database.collection("products").findOne({ id: productId })).stocks[warehouse.id], 2);
-  const actual = localShopDay(new Date(stored.sale.recordedAt));
-  const journal = await query("/api/activity?from=" + actual + "&to=" + actual + "&search=" + encodeURIComponent(partyName) + "&pageSize=100");
+  const startDay = localShopDay(new Date(stored.purchase.recordedAt));
+  const journal = await query("/api/activity?from=" + startDay + "&to=" + localShopDay() + "&search=" + encodeURIComponent(partyName) + "&pageSize=100");
   const affected = journal.rows.filter(row => row.entityId === stored.sale.id);
-  assert.deepEqual(affected.map(row => row.action).sort(), ["sale.post","sale.update","sale.void"]);
-  const updated = affected.find(row => row.action === "sale.update").changes.find(change => change.entityId === stored.sale.id);
+  assert.deepEqual(affected.map(row => row.action).sort(), ["sale.post","sale.update","sale.update","sale.void"]);
+  const updates = affected.filter(row => row.action === "sale.update").map(row => row.changes.find(change => change.entityId === stored.sale.id));
+  const dateOnly = updates.find(change => change.before.businessDate !== change.after.businessDate);
+  assert.deepEqual([dateOnly.before.businessDate, dateOnly.after.businessDate], [dates.sale, corrected.sale]);
+  const updated = updates.find(change => change.after.total === 27);
   assert.equal(updated.before.total, 25);
   assert.equal(updated.after.total, 27);
   assert((await query("/api/activity?search=" + short)).rows.some(row => row.entityId === paymentId && row.reference === short));
@@ -96,6 +133,8 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   await command({type:"party-cash.update",documentId:paymentId,direction:"receive",amount:6,paymentMethod:"cash",note:"بيان اختبار السجل"});
   assert.equal(await evaluate('window.__smokeSetView("activity-report")'), true);
   await until(() => evaluate('Boolean(document.querySelector(".activity-workspace input[type=search]"))'), "journal filters");
+  // Keep activity visible even when the test crosses local midnight.
+  await fill('.activity-filters input[type=date]', startDay);
   await fill('.activity-workspace input[type=search]', short);
   await evaluate('document.querySelector(".activity-filters").requestSubmit()');
   await until(() => evaluate(`document.querySelector(".activity-results tbody")?.textContent.includes(${JSON.stringify(short)})`), "short number in actual journal");
@@ -104,6 +143,7 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   assert.match(await evaluate('document.querySelector("dialog.activity-detail").textContent'), /بيان اختبار السجل/);
   layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: "dialog.activity-detail", name: "activity-detail-ar", widths: [480] }));
   await click("dialog.activity-detail .activity-detail-heading button");
+  await until(() => evaluate('!document.querySelector("dialog.activity-detail")'), "previous voucher detail to unmount");
   const exportButton = ".activity-filter-actions button:last-child";
   await until(() => evaluate("!document.querySelector('.activity-filter-actions button:last-child')?.disabled"), "journal output ready");
   await evaluate("(()=>{window.__journalPrevPrinting=window.alkarnaPrinting;window.__journalOutput=null;const capture=async kind=>{const portal=document.querySelector('.report-print-portal');if(!portal)throw Error('Missing journal print data');window.__journalOutput={kind,rows:[...portal.querySelectorAll('tbody tr')].map(row=>row.innerText)};return{ok:true}};window.alkarnaPrinting={getSettings:async()=>({deviceName:null,profile:'a4'}),print:()=>capture('printer'),pdf:()=>capture('pdf'),saveExport:async ({data,format})=>{window.__journalOutput={kind:'excel',text:new TextDecoder().decode(data),format};return{ok:true}}}})()");
@@ -129,15 +169,19 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     await evaluate("window.alkarnaPrinting=window.__journalPrevPrinting;delete window.__journalPrevPrinting;delete window.__journalOutput");
   }
   const searchJournal = async term => {
+    await fill('.activity-filters label:nth-child(2) input[type=date]', localShopDay());
     await fill('.activity-workspace input[type=search]', term);
     await evaluate('document.querySelector(".activity-filters").requestSubmit()');
     await until(() => evaluate(`document.querySelector('.activity-results[aria-busy="false"] tbody')?.textContent.includes(${JSON.stringify(term)})`), "journal rows for " + term);
   };
-  const openJournalRow = async action => {
-    const selector = '.activity-results tbody [data-activity-action="' + action + '"] button';
-    await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`), action + " row");
-    await click(selector);
+  const openJournalRow = async (action, oldDate = "") => {
+    const selector = '.activity-results tbody [data-activity-action="' + action + '"]';
+    const journalRow = `[...document.querySelectorAll(${JSON.stringify(selector)})].find(r => r.children[4]?.textContent.includes(${JSON.stringify(oldDate)}))`;
+    await until(() => evaluate(`Boolean(${journalRow})`), action + " row " + oldDate);
+    const summary = await evaluate(`(${journalRow}).children[4].textContent`);
+    await evaluate(`(${journalRow}).querySelector("button").click()`);
     await until(() => evaluate('Boolean(document.querySelector("dialog.activity-detail[open]"))'), action + " detail");
+    return summary;
   };
   const detailsText = selector => evaluate(`document.querySelector(${JSON.stringify("dialog.activity-detail " + selector)})?.textContent ?? ""`);
   const closeDetails = async () => {
@@ -147,6 +191,15 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     await until(() => evaluate('!document.querySelector("dialog.activity-detail")'), "previous journal detail to unmount");
   };
   await searchJournal(partyName);
+  for (const kind of ["purchase","sale"]) {
+    const oldDay = printedDay(dates[kind]), newDay = printedDay(corrected[kind]);
+    const summary = await openJournalRow(kind + ".update", oldDay);
+    for (const content of [summary, await detailsText(".activity-change-list")]) {
+      assert(content.includes(oldDay) && content.indexOf(newDay) > content.indexOf(oldDay), kind + " journal identifies previous then corrected date");
+    }
+    await screenshot("activity-date-correction-" + kind + "-ar", 1280);
+    await closeDetails();
+  }
   await openJournalRow("sale.update");
   assert.match(await detailsText(".activity-invoice-lines"), new RegExp(productName));
   assert.match(await detailsText(".activity-document-totals"), /27/);

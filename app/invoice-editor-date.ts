@@ -1,11 +1,7 @@
 import { invoiceEffectiveDay, localShopDay } from "../lib/invoice-dates.ts";
-import type { BootstrapData, DocumentRecord } from "./domain";
+import type { DocumentRecord } from "./domain";
 
 type SavedInvoice = Pick<DocumentRecord, "kind" | "businessDate" | "invoiceDateVersion" | "operationDateVersion" | "occurredAt" | "revision">;
-
-export function canSetInvoiceDay(principal: BootstrapData["principal"]) {
-  return principal.principalType === "owner" || principal.principalType === "local";
-}
 
 // An implicit date is never serialized. A warning that sat open through midnight
 // is no longer confirmation for the current day. Ask again against the new day.

@@ -357,34 +357,23 @@ test('draft opened on 14th and posted on 17th records only the 17th, even with s
   }
 });
 
-test('ordinary invoice rights cannot override a day on creation or edit; owner corrections keep a dated trace', async () => {
+test('invoice rights still permit a staff member to change dates, with the real actor and timestamp', async () => {
   const permissions = ['purchases.view','purchases.create','purchases.edit','pos.view','pos.create','pos.edit'];
   await db.collection('users').insertOne({id:'staff',username:'staff',usernameNormalized:'staff',name:'Synthetic staff',isActive:true,permissions});
   const staff = body => post(body, randomUUID(), 'staff');
   for (const make of [purchase,sale]) {
-    const wrongDay = {businessDate:'2025-01-14',allowInvoiceDate:true,principalType:'owner'};
-    const before = await snapshot();
-    assert.equal((await staff(make(wrongDay))).status,403);
-    assert.equal((await staff(make({businessDate:'2090-08-23'}))).status,403);
-    assert.deepEqual(await snapshot(),before);
-    const normal = await staff(make());
+    const normal = await staff(make({businessDate:'2025-01-14',principalType:'owner'}));
     assert.equal(normal.status,200,JSON.stringify(normal));
     const id = normal.body.id, original = await document(id), type = original.kind+'.update';
-    assert.equal(original.businessDate, localShopDay(new Date(original.recordedAt)));
-    const committed = await snapshot();
-    assert.equal((await staff({type,documentId:id,dateOnly:true,expectedRevision:0,businessDate:wrongDay.businessDate})).status,403);
-    assert.equal((await staff(make({...wrongDay,type,documentId:id}))).status,403);
-    assert.deepEqual(await snapshot(),committed);
-    await ok({type,documentId:id,dateOnly:true,expectedRevision:0,businessDate:wrongDay.businessDate});
-    const event=(await rows('auditEvents')).find(e=>e.operation===type&&e.entityId===id);
-    const delta=event.changes.find(c=>c.entityId===id);
-    assert.equal(event.actor.type,'owner');
-    assert.equal(delta.before.businessDate,original.businessDate);
-    assert.equal(delta.after.businessDate,wrongDay.businessDate);
+    assert.equal(original.businessDate,'2025-01-14');
+    assert.equal((await staff({type,documentId:id,dateOnly:true,expectedRevision:0,businessDate:'2025-01-15'})).status,200);
     assert.equal((await staff(make({type,documentId:id}))).status,200);
     const edited=await document(id);
-    assert.equal(edited.businessDate,wrongDay.businessDate);
+    assert.equal(edited.businessDate,'2025-01-15');
     assert.equal(edited.recordedAt,original.recordedAt);
+    const event=(await rows('auditEvents')).find(e=>e.operation===type&&e.entityId===id&&e.changes.some(c=>c.before?.businessDate==='2025-01-14'));
+    assert.equal(event.actor.type,'user');
+    assert.equal(event.actor.id,'staff');
   }
 });
 

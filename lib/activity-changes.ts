@@ -20,6 +20,10 @@ export function isDatedPost(action: string) { return datedPosts.has(action); }
 export function differentInvoiceDay(row: ActivityRow) {
   if (!isDatedPost(row.action)) return false;
   const invoice = row.changes.find(c => c.entityType === "document" && c.entityId === row.entityId)?.after;
+  // A party receipt has kind "payment". Never reinterpret an invoice
+  // snapshot attached to a different operation as a separate movement.
+  const expectedKind = row.action === "party-cash.post" ? "payment" : row.action.split(".")[0];
+  if (invoice?.kind && invoice.kind !== expectedKind) return false;
   const day = validInvoiceDay(invoice?.businessDate ?? row.businessDate);
   if (!day || !invoice || typeof invoice.recordedAt !== "string") return false;
   const stamp = new Date(invoice.recordedAt);

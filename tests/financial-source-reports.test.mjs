@@ -4,6 +4,8 @@ import Database from 'better-sqlite3';
 import { SqliteDatabase, ensureDatabaseSchema } from '../lib/sqlite.ts';
 import { buildReport, parseReportFilters } from '../lib/reports.ts';
 import { execute } from '../app/api/command/route.ts';
+import { createHash, randomUUID } from 'node:crypto';
+import { prepareInvoiceReview, consumeInvoiceReview } from '../lib/invoice-date-review.ts';
 import { filterFinancialMovements, filterTransfers } from '../app/bank-filters.ts';
 import { FINANCIAL_MOVEMENT_SOURCES, NO_FINANCIAL_MOVEMENT_SOURCES } from '../app/report-types.ts';
 
@@ -383,7 +385,19 @@ test('native legacy backup restore retains sales for the selected bank and old s
 test('financial notes show credit invoices and actual outstanding party balances after payments', async t => {
   withTimezone(t, 'UTC');
   const db = fixture(t);
-  const command = body => db.transaction(session => execute(db, session, body));
+  const command = async body => {
+    if (!body.businessDate) return db.transaction(session => execute(db, session, body));
+    // Exercise the same explicit review as a clerk choosing a historical period.
+    const request = new Request(origin + '/api/command', { method: 'POST' });
+    const key = randomUUID(), fingerprint = createHash('sha256').update(JSON.stringify(body)).digest('hex');
+    const preview = await prepareInvoiceReview(db, request, body, key, fingerprint);
+    assert.equal(preview.status, 200);
+    const { ticket, day } = await preview.json();
+    assert.equal(day, '2026-11-02');
+    request.headers.set('X-Invoice-Date-Review', ticket);
+    const review = consumeInvoiceReview(request, key, fingerprint);
+    return db.transaction(session => execute(db, session, body, review));
+  };
   await db.collection('warehouses').insertOne({ _id: 'shop', name: 'Shop', isSalesDefault: true });
   await db.collection('products').insertOne({ id: 'item', name: 'Product', sku: 'PRODUCT', pieceCost: 50, piecePrice: 100, stocks: {} });
   await db.collection('parties').insertMany([

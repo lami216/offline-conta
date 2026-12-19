@@ -948,6 +948,11 @@ function BarcodeScanner({ products, onScan, enabled, onEnabledChange, onError }:
   useEffect(() => {
     if (!active) { buffer.current = ""; return; }
     const keydown = (event: KeyboardEvent) => {
+      if (document.querySelector(".confirmation-overlay, dialog[open], [data-command-pending]")) {
+        buffer.current = "";
+        lastKeyAt.current = 0;
+        return;
+      }
       if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
       const target=event.target as HTMLElement|null;
       const editable=target?.closest("input, textarea, select, [contenteditable='true']");
@@ -1163,10 +1168,11 @@ function invoiceReview(dates: ReturnType<typeof invoiceDayFields>, editing: Docu
       return false;
     }
     if (!editing) {
+      // One review is for one server day. Never re-prompt against a stale ticket.
       const confirmed = await newInvoiceDayFields(day, (selected,current) => confirmAction({
         tone:"warning", focusCancel:true, title:tr("invoice.accountingDate"),
         message:tr("changes.confirmDate",{day:label(selected),today:label(current)})
-      }));
+      }), () => today);
       if (!confirmed) return false;
     } else {
       const message = tr("changes.correctDate",{previous:label(invoiceEffectiveDay(editing)),day:label(day)});

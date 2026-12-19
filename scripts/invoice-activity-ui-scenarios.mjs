@@ -34,7 +34,8 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   assert(warehouse);
   const partyName = "تاجر فحص التاريخ المحتسب", productName = "منتج فحص التاريخ المحتسب";
   const partyId = await command({ type: "trader.create", name: partyName, phone: "00007913" });
-  const productId = await command({ type: "product.create", name: productName, piecePrice: 25 });
+  const barcode="7300468122357";
+  const productId = await command({ type: "product.create", name: productName, barcode, piecePrice: 25 });
   const dates = { purchase: "2025-10-10", sale: "2025-10-11" }, stored = {};
   const corrected = { purchase: "2025-10-09", sale: "2025-10-12" };
   const printedDay = (day, locale = "ar") => new Intl.DateTimeFormat(locale + "-MR-u-nu-latn", {
@@ -96,15 +97,28 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(row)}))`),kind + " editable saved invoice");
     assert.equal(await dateValue(), dates[kind]);
     assert(await evaluate(`document.querySelector(${JSON.stringify(dayField)}).matches(":enabled:not([readonly])")`));
+    const scanner = workspace + " .scanner-switch";
+    if (await evaluate(`document.querySelector(${JSON.stringify(scanner)}).getAttribute("aria-pressed")!=="true"`)) await click(scanner);
+    await until(() => evaluate(`document.querySelector(${JSON.stringify(scanner)}).getAttribute("aria-pressed")==="true"`),"scanner active");
+    const quantity = () => evaluate(`document.querySelector(${JSON.stringify(row+" td:nth-child(2) input")}).value`);
+    const previousQuantity = await quantity();
     await fill(dayField, corrected[kind]);
     await click(workspace + " .checkout-footer button.primary.wide");
     await until(() => evaluate('Boolean(document.querySelector(".app-confirm-actions button.warn"))'), kind + " date correction confirmation");
     const warning = await evaluate('document.querySelector(".app-confirm-dialog p").innerText');
     verifyChange(warning, printedDay(dates[kind]), printedDay(corrected[kind]), "Confirmation");
     await until(() => evaluate('document.activeElement === document.querySelector(".app-confirm-actions button.soft")'), "a stray Enter safely cancels");
+    const prevented = await evaluate(`(()=>{
+      const button=document.querySelector(".app-confirm-actions button.warn");
+      button.focus();
+      for (const key of "${barcode}") button.dispatchEvent(new KeyboardEvent("keydown",{key,bubbles:true,cancelable:true}));
+      return !button.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
+    })()`);
+    assert(prevented, "a scan cannot confirm a date");
     await click(".app-confirm-actions button.soft");
     await until(() => evaluate('!document.querySelector(".app-confirm-dialog") && !window.__payrollBusy'), "cancel date review");
     assert.equal(await dateValue(), corrected[kind]);
+    assert.equal(await quantity(),previousQuantity,"a scan during review leaves quantities unchanged");
     assert.deepEqual(await database.collection("documents").findOne({id:original.id}),original, "Cancel preserves the original invoice");
     await click(workspace + " .checkout-footer button.primary.wide");
     await until(() => evaluate('Boolean(document.querySelector(".app-confirm-actions button.warn"))'), "confirm explicitly after cancellation");

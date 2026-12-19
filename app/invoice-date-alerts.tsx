@@ -1,5 +1,6 @@
 "use client";
 
+import { cloudHeaders } from "./invoice-editor-date";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BellRing, Check, X } from "lucide-react";
@@ -16,7 +17,7 @@ const kinds: Record<string,MessageKey> = {
   "account-transfer":"activity.accountTransfer",
 };
 
-export default function InvoiceDateAlerts() {
+export default function InvoiceDateAlerts({cloud}:{cloud?:{shopId:string;revision:number}}={}) {
   const { t, locale, dir, formatNumber } = useI18n();
   const [data, setData] = useState<DateAlerts>({rows:[],total:0});
   const [open, setOpen] = useState(false), [saving, setSaving] = useState(false);
@@ -70,7 +71,7 @@ export default function InvoiceDateAlerts() {
     if (saving || !data.rows.length) return;
     setSaving(true); setError(null);
     try {
-      const response = await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},
+      const response = await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json",...cloudHeaders(cloud)},
         body:JSON.stringify({ids:data.rows.map(row=>row.id)})});
       if (!response.ok) throw new Error();
       await load();

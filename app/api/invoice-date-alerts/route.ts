@@ -1,3 +1,5 @@
+import { isCloudRequest, cloudScope } from "../../../lib/cloud-runtime.ts";
+import { cloudRoute } from "../../../lib/cloud-gateway.ts";
 import { requireValidLicense } from "../../../lib/license.ts";
 import { getPrincipalFromRequest, hasCapability, validSameOrigin, type Principal } from "../../../lib/auth.ts";
 import { getDatabase, transferState, type SqliteDatabase } from "../../../lib/sqlite.ts";
@@ -11,6 +13,7 @@ const reply = (value: unknown, status = 200) => Response.json(value, { status, h
 const denied = () => reply({ error: "غير مصرح" }, 403);
 
 async function reviewer(db: SqliteDatabase, principal: Principal | null) {
+  if (cloudScope()&&principal?.principalType==="user"&&hasCapability(principal,"activity.view"))return principal.userId;
   if (principal?.principalType === "owner") return "owner";
   if (principal?.principalType !== "user" || !hasCapability(principal, "settings.users.manage") ||
       !hasCapability(principal, "activity.view")) return null;
@@ -74,6 +77,8 @@ function pending(db: SqliteDatabase, principal: Principal, viewer: string): Date
 }
 
 export async function GET(request: Request) {
+  if(isCloudRequest(request))return cloudRoute(request,GET);
+
   const locked = await requireValidLicense(); if (locked) return locked;
   const principal = await getPrincipalFromRequest(request);
   if (!principal) return reply({error:"غير مصرح"},401);
@@ -84,6 +89,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if(isCloudRequest(request))return cloudRoute(request,POST);
+
   const locked = await requireValidLicense(); if (locked) return locked;
   if (!validSameOrigin(request)) return denied();
   const body = await request.json().catch(() => null);

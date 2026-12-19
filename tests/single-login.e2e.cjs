@@ -1,11 +1,12 @@
 // Run with Playwright and esbuild installed, optionally with CHROME_PATH set.
 // Only bundled components are exercised. All requests are mocked.
-const assert=require("node:assert/strict");
-const path=require("node:path");
-const {chromium}=require("playwright");
-const {build}=require("esbuild");
-
 async function main(){
+  const {default:assert}=await import("node:assert/strict");
+  const path=await import("node:path");
+  const {createRequire}=await import("node:module");
+  const dependencies=createRequire(__filename);
+  const {chromium}=dependencies("playwright");
+  const {build}=dependencies("esbuild");
   const bundle=await build({
     stdin:{resolveDir:path.resolve(__dirname,".."),loader:"jsx",contents:`
       import {createRoot} from "react-dom/client";
@@ -17,6 +18,7 @@ async function main(){
         </LocaleProvider>);`},
     bundle:true,write:false,platform:"browser",format:"iife",jsx:"automatic",outfile:"login.js",
     define:{"process.env.NODE_ENV":'"production"'},nodePaths:(process.env.NODE_PATH||"").split(path.delimiter),
+    alias:{react:path.dirname(dependencies.resolve("react/package.json"))},
     plugins:[{name:"mock-router",setup(b){
       b.onResolve({filter:/^next\/navigation$/},()=>({path:"mock",namespace:"mock"}));
       b.onLoad({filter:/.*/,namespace:"mock"},()=>({contents:"export const useRouter=()=>({replace(url){window.route=url},refresh(){}})"}));
@@ -29,7 +31,7 @@ async function main(){
     const url="http://127.0.0.1:3575/",local=[],remote=[],recovery=[],errors=[];
     const js=bundle.outputFiles.find(f=>f.path.endsWith(".js")).text;
     let info={online:true,setup:false,manager:false},answer="wrong",active=false;
-    page.on("pageerror",e=>errors.push(e.message));
+    page.on("pageerror",e=>{console.error(e.message);errors.push(e.message)});
     await page.route("**/*",async route=>{
       const req=route.request(),target=new URL(req.url());
       if(target.origin!==new URL(url).origin){errors.push("Unexpected external request");return route.abort()}
@@ -63,7 +65,7 @@ async function main(){
       await page.locator("form").evaluate(form=>{form.requestSubmit();form.requestSubmit()});
     };
     await load();
-    assert.equal(await button("حساب المتجر").count(),0);
+    assert.equal(await button("حساب محلي").getAttribute("aria-pressed"),"true");
     await enter("cashier","incorrect");
     await page.getByRole("alert").waitFor();
     assert.equal(await user.inputValue(),"cashier");assert.equal(await pass.inputValue(),"");
@@ -81,7 +83,9 @@ async function main(){
     await button("دخول عبر الإنترنت").click();
     await page.getByRole("status").waitFor();
     assert.deepEqual(remote,[{action:"login",username:"store",password:"example"}]);
+    await button("إيقاف الانتظار").click();
     assert.equal(await pass.inputValue(),"");
+    await button("حساب محلي").click();
     await enter("another","example");
     await button("تصحيح الاسم").click();
     assert.equal(remote.length,1);

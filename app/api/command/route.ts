@@ -1,3 +1,5 @@
+import { isCloudRequest, cloudScope } from "../../../lib/cloud-runtime.ts";
+import { cloudRoute } from "../../../lib/cloud-gateway.ts";
 import { historicalInvoiceStockLines, planStockChange } from "../../../lib/stock-numbers.ts";
 import { CommandAdmissionError, withCommandAdmission, type CommandAdmissionContext } from "../../../lib/command-admission.ts";
 import {createExpenseCategory,updateExpenseCategory,deleteExpenseCategory,expenseCategorySnapshot} from "../../../lib/expense-categories.ts";
@@ -1171,6 +1173,8 @@ export async function execute(db: Db, session: ClientSession, body: Input, revie
 }
 
 export async function POST(request: Request) {
+  if(isCloudRequest(request))return cloudRoute(request,POST);
+
   try { return await withCommandAdmission(request, admission => executeAdmittedPost(request, admission)); }
   catch (error) {
     log("error", "api.command.admission.failed", { error });
@@ -1185,7 +1189,7 @@ async function executeAdmittedPost(request: Request, admission: CommandAdmission
     const body = await admission.readJson() as Input; type = text(body.type);
     if (type === "day-cutoff.update") {
       const manager = await getPrincipalFromRequest(request);
-      if (!manager || manager.principalType === "user") return Response.json({error:"ليس لديك صلاحية تنفيذ هذه العملية"}, {status:manager ? 403 : 401});
+      if (!manager || (manager.principalType === "user" && !cloudScope())) return Response.json({error:"ليس لديك صلاحية تنفيذ هذه العملية"}, {status:manager ? 403 : 401});
     }
     const map:Record<string,Capability>={"day-cutoff.update":"settings.view","product.delete":"products.delete","product.stock-zero":"products.delete","product.restore":"products.edit","product-category.create":"products.create","product-category.update":"products.edit","product-category.delete":"products.delete","product.create":"products.create","product.update":"products.edit","warehouse.create":"warehouses.create","warehouse.update":"warehouses.edit","warehouse.default":"warehouses.edit","warehouse.delete":"warehouses.delete","sale.post":"pos.create","sale.update":"pos.edit","sale.void":"pos.delete","purchase.post":"purchases.create","purchase.update":"purchases.edit","purchase.void":"purchases.delete","transfer.post":"warehouses.transfer","transfer.update":"warehouses.transfer.edit","transfer.void":"warehouses.transfer.delete","adjustment.post":"warehouses.adjust","adjustment.update":"warehouses.adjust.edit","adjustment.void":"warehouses.adjust.delete","opening-stock-correction.update":"warehouses.adjust.edit","opening-stock-correction.void":"warehouses.adjust.delete","opening-stock-initial.void":"warehouses.adjust.delete","party-cash.post":text(body.partyType)==="supplier"?"suppliers.pay":"customers.collect","party-cash.update":"customers.collect.edit","party-cash.void":"customers.collect.delete","legacy-party-document.void":"customers.collect.delete","party-opening.post":"party.opening.manage","party-opening.update":"party.opening.manage","party-opening.void":"party.opening.manage","employee.create":"employees.manage","employee.update":"employees.manage","employee.archive":"employees.manage","employee.restore":"employees.manage","employee.delete":"employees.manage","employee-opening.post":"employees.manage","employee-opening.update":"employees.manage","employee-opening.void":"employees.manage","employee-accrual.sync":"employees.manage","employee-accrual.update":"employees.manage","employee-accrual.void":"employees.manage","employee-payment.post":"employees.pay","employee-payment.update":"employees.pay","employee-payment.void":"employees.pay","expense-category.create":"expenses.create","expense-category.update":"expenses.edit","expense-category.delete":"expenses.delete","expense.post":"expenses.create","expense.update":"expenses.edit","expense.void":"expenses.delete","payment-account.create":"banks.create","payment-account.update":"banks.edit","payment-account.delete":"banks.delete","payment-account.restore":"banks.edit","account-adjustment.post":"banks.deposit_withdraw","account-adjustment.update":"banks.deposit_withdraw.edit","account-adjustment.void":"banks.deposit_withdraw.delete","account-transfer.post":"banks.transfer","account-transfer.update":"banks.transfer.edit","account-transfer.void":"banks.transfer.delete","account-opening-balance-correction.post":"banks.balance_correct","account-opening-balance-correction.update":"banks.balance_correct.edit","account-opening-balance-correction.void":"banks.balance_correct.delete","party.create":body.partyType==="customer"?"customers.create":"suppliers.create","party.update":"customers.edit","party.delete":"customers.delete","party.restore":"customers.edit"};
     let capability=map[type], requiredCapabilities: Capability[] | undefined;

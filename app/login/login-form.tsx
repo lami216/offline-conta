@@ -3,23 +3,35 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "rea
 import { useRouter } from "next/navigation";
 import { useI18n } from "../i18n/provider";
 import { translateApiError } from "../i18n/api-errors";
-import { OfflinePanel, WaitingForCloud, useAccess, useRemoteLogin } from "./device-access";
+import { OfflinePanel, StorePasswordHelp, WaitingForCloud, useAccess, useRemoteLogin } from "./device-access";
+import styles from "./store-access.module.css";
 import { PasswordRecovery } from "./password-recovery";
 
 export function LoginForm({exitButton,deviceEntry=false}:{exitButton:ReactNode;deviceEntry?:boolean}) {
   const {t,locale}=useI18n();
-  const {info:access,failed,retry}=useAccess(deviceEntry),remote=useRemoteLogin();
+  const ar=locale==="ar";
+  const {info:access,failed,retry}=useAccess(deviceEntry,true),remote=useRemoteLogin(access);
   const [offline,setOffline]=useState(false),[offerStore,setOfferStore]=useState(false);
+  const [mode,setMode]=useState<"local"|"store">();
   const [recovery,setRecovery]=useState<{initialUsername:string;initialCode?:string}>();
   const loading=deviceEntry&&!access;
-  const server=access?.transfer==="cloud"||!!access?.online&&access.setup;
-  const canOfferStore=deviceEntry&&!!access?.online&&!access.setup&&!access.transfer;
-  const [username,setUsername]=useState(""),[password,setPassword]=useState(""),[error,setError]=useState(""),[submitting,setSubmitting]=useState(false);
+  const transferred=access?.transfer==="cloud";
+  const rememberedStore=access?.preferred==="mirror"||access?.preferred==="cloud";
+  const server=transferred||!!access?.online&&(mode?mode==="store":access.setup||rememberedStore||access.hasUsers===false);
+  const hasLocal=deviceEntry&&!!access&&!access.setup&&!transferred;
+  const direct=hasLocal&&access?.hasLicense&&access?.hasUsers===false;
+  const switchable=hasLocal&&access?.online&&!direct;
+  const [entered,setUsername]=useState<string>(),[password,setPassword]=useState(""),[error,setError]=useState(""),[submitting,setSubmitting]=useState(false);
+  const username=entered??(rememberedStore===server?access?.username??"":"");
   const usernameRef=useRef<HTMLInputElement>(null),passwordRef=useRef<HTMLInputElement>(null),router=useRouter();
   const active=useRef(false);
   useEffect(()=>{if(!error)return;const timer=window.setTimeout(()=>setError(""),2800);return()=>window.clearTimeout(timer)},[error]);
   function clearEntry(){
     setUsername("");setPassword("");setError("");setOfferStore(false);remote.clear();
+  }
+  function select(next:"local"|"store"){
+    if(active.current||remote.confirming)return;
+    clearEntry();setMode(next);setUsername(undefined);
   }
   function startRecovery(initialCode?:string){
     setRecovery({initialUsername:username.trim()==="0000"?"":username.trim(),initialCode});
@@ -34,18 +46,24 @@ export function LoginForm({exitButton,deviceEntry=false}:{exitButton:ReactNode;d
   async function submit(event:FormEvent<HTMLFormElement>){
     event.preventDefault();
     if(loading||submitting||remote.confirming||active.current||offerStore)return;
-    if(!access?.transfer&&deviceEntry&&username==="0000"&&!password){clearEntry();setOffline(true);return}
+    if(!transferred&&deviceEntry&&username==="0000"&&!password){clearEntry();setOffline(true);return}
     if(deviceEntry&&username.trim()==="0000"&&password){startRecovery(password);return}
-    if(server)return loginOnline();
+    if(server){
+      // A different name can be a local employee. A remembered store only authorizes its own name.
+      if(!mode&&!transferred&&!access?.setup&&access?.username&&username.trim()!==access.username){
+        setOfferStore(true);return;
+      }
+      return loginOnline();
+    }
     active.current=true;setSubmitting(true);setError("");remote.clear();
     try {
       const body=new FormData();body.set("username",username);body.set("password",password);
       const headers=new Headers({"x-alkarna-login-ui":"1"});
-      if(canOfferStore)headers.set("x-alkarna-store-candidate","1");
+      if(switchable)headers.set("x-alkarna-store-candidate","1");
       const response=await fetch("/api/auth/login",{method:"POST",headers,body,redirect:"error",signal:AbortSignal.timeout(15000)});
       const result=await response.json() as {ok:boolean;field?:"username"|"password";error?:string;storeCandidate?:boolean};
       if(response.ok&&result.ok){router.replace("/");router.refresh();return}
-      if(canOfferStore&&response.status===401&&result.ok===false&&result.storeCandidate===true&&result.field==="username"){
+      if(switchable&&response.status===401&&result.ok===false&&result.storeCandidate===true&&result.field==="username"){
         setOfferStore(true);return;
       }
       setError(translateApiError(locale,result.error??"تعذر تسجيل الدخول"));
@@ -54,31 +72,39 @@ export function LoginForm({exitButton,deviceEntry=false}:{exitButton:ReactNode;d
     } catch {setError(t("تعذر الاتصال بالتطبيق"))} finally {active.current=false;setSubmitting(false)}
   }
   if(access?.transfer==="frozen")return <><WaitingForCloud/>{exitButton}</>;
-  if(offline)return <OfflinePanel back={()=>setOffline(false)}/>;
   if(recovery)return <PasswordRecovery {...recovery} onClose={()=>setRecovery(undefined)}/>;
+  if(offline)return <OfflinePanel back={()=>setOffline(false)}/>;
   if(offerStore)return <>
-    <p className="login-title">{locale==="ar"?"لم نجد هذا الاسم على الجهاز":"Nom introuvable sur cet appareil"}</p>
+    <p className="login-title">{ar?"تسجيل الدخول بحساب آخر":"Autre compte"}</p>
     <strong style={{textAlign:"center",overflowWrap:"anywhere"}}><bdi>{username}</bdi></strong>
-    <p style={{margin:0,fontSize:13,lineHeight:1.7}}>{locale==="ar"?"إذا كان هذا حساب المتجر، هل تريد إرسال اسم المستخدم وكلمة المرور إلى خادم المتجر عبر الإنترنت؟":"S’agit-il du compte du magasin ? Envoyer le nom d’utilisateur et le mot de passe au serveur du magasin par Internet ?"}</p>
+    <p style={{margin:0,fontSize:13,lineHeight:1.7}}>{ar?"هل تريد إرسال اسم المستخدم وكلمة المرور إلى خادم المتجر لتسجيل الدخول عبر الإنترنت؟":"Envoyer ces identifiants au serveur du magasin pour se connecter en ligne ?"}</p>
     <div className="login-actions">
-      <button type="button" className="login-exit" onClick={()=>{setOfferStore(false);requestAnimationFrame(()=>usernameRef.current?.select())}}>{locale==="ar"?"تصحيح الاسم":"Corriger le nom"}</button>
-      <button type="button" className="login-submit" onClick={()=>void loginOnline()}>{locale==="ar"?"دخول عبر الإنترنت":"Connexion en ligne"}</button>
+      <button type="button" className="login-exit" onClick={()=>{setOfferStore(false);requestAnimationFrame(()=>usernameRef.current?.select())}}>{ar?"تصحيح الاسم":"Corriger le nom"}</button>
+      <button type="button" className="login-submit" onClick={()=>{setMode("store");void loginOnline()}}>{ar?"دخول عبر الإنترنت":"Connexion en ligne"}</button>
     </div>
+    {server&&switchable&&<button type="button" className={styles.localLink} onClick={()=>select("local")}>{ar?"حساب محلي":"Compte local"}</button>}
   </>;
+  const directOnly=direct&&!server&&!access?.online;
   return <>
-    {deviceEntry&&<p className="login-title">{t("تسجيل الدخول")}</p>}
+    {deviceEntry&&<p className="login-title">{server&&!switchable?(ar?"دخول المتجر عبر الإنترنت":"Connexion au magasin en ligne"):t("تسجيل الدخول")}</p>}
     {loading&&(failed?<div role="alert">
-      <p>{locale==="ar"?"تعذّر تحديد طريقة الدخول على هذا الجهاز.":"Impossible de déterminer le mode de connexion de cet appareil."}</p>
-      <button type="button" className="soft" onClick={retry}>{locale==="ar"?"إعادة المحاولة":"Réessayer"}</button>
-    </div>:<p role="status">{locale==="ar"?"جارٍ التحقق من إعدادات الجهاز…":"Vérification des paramètres de l’appareil…"}</p>)}
-    {access?.transfer==="cloud"&&<p role="status">{access.shopName} · {locale==="ar"?"تعدد الأجهزة مُفعّل. سجّل الدخول عبر الإنترنت.":"Mode en ligne actif. Connectez-vous."}</p>}
+      <p>{ar?"تعذّر تحديد طريقة الدخول على هذا الجهاز.":"Impossible de déterminer le mode de connexion de cet appareil."}</p>
+      <button type="button" className="soft" onClick={retry}>{ar?"إعادة المحاولة":"Réessayer"}</button>
+    </div>:<p role="status">{ar?"جارٍ التحقق من إعدادات الجهاز…":"Vérification des paramètres de l’appareil…"}</p>)}
+    {transferred&&<p role="status">{access?.shopName} · {ar?"تعدد الأجهزة مُفعّل. سجّل الدخول عبر الإنترنت.":"Mode en ligne actif. Connectez-vous."}</p>}
+    {switchable&&!remote.confirming&&<div className={styles.tabs} role="group" aria-label={ar?"طريقة الدخول":"Mode de connexion"}>
+      <button type="button" aria-pressed={!server} disabled={submitting} onClick={()=>{if(server)select("local")}}>{ar?"حساب محلي":"Compte local"}</button>
+      <button type="button" aria-pressed={server} disabled={submitting} onClick={()=>{if(!server)select("store")}}>{ar?"المتجر عبر الإنترنت":"Magasin en ligne"}</button>
+    </div>}
     {remote.message}
-    {!remote.confirming&&<form onSubmit={submit}>
-      <label>{t("اسم المستخدم")}<input ref={usernameRef} name="username" required disabled={loading} readOnly={submitting} autoCapitalize="none" spellCheck={false} autoComplete={server?"off":"username"} value={username} onChange={event=>setUsername(event.target.value)}/></label>
-      <label>{t("كلمة المرور")}<input ref={passwordRef} name="password" type="password" disabled={loading} readOnly={submitting} required={!!access?.transfer||!deviceEntry||username!=="0000"} autoComplete={server?"off":"current-password"} value={password} onChange={event=>setPassword(event.target.value)}/></label>
-      {deviceEntry&&<button type="button" disabled={loading||submitting} onClick={()=>startRecovery()} style={{justifySelf:"start",padding:0,border:0,background:"none",color:"#145b47",fontSize:12,fontWeight:700}}>{locale==="ar"?"نسيت كلمة المرور؟":"Mot de passe oublié ?"}</button>}
+    {!remote.confirming&&!directOnly&&<form onSubmit={submit}>
+      <label>{t("اسم المستخدم")}<input ref={usernameRef} name="username" required disabled={loading} readOnly={submitting} autoCapitalize="none" spellCheck={false} autoComplete={server||loading?"off":"username"} value={username} onChange={event=>{setUsername(event.target.value);remote.clear()}}/></label>
+      <label>{t("كلمة المرور")}<input ref={passwordRef} name="password" type="password" disabled={loading} readOnly={submitting} required={transferred||!deviceEntry||username!=="0000"} autoComplete={server||loading?"off":"current-password"} value={password} onChange={event=>{setPassword(event.target.value);remote.clear()}}/></label>
+      {server?<StorePasswordHelp/>:deviceEntry&&<button type="button" disabled={loading||submitting} onClick={()=>startRecovery()} className={styles.localLink}>{ar?"نسيت كلمة المرور؟":"Mot de passe oublié ?"}</button>}
       {error&&<p className="login-error" role="alert">{error}</p>}
       <div className="login-actions"><button className="login-submit" type="submit" disabled={submitting||loading}>{submitting?t("جارٍ الدخول..."):t("تسجيل الدخول")}</button>{exitButton}</div>
     </form>}
+    {direct&&!remote.confirming&&<button type="button" className="soft" disabled={submitting} onClick={()=>window.location.replace("/?local=1")}>{ar?"فتح المتجر المحلي":"Ouvrir le magasin local"}</button>}
+    {directOnly&&exitButton}
   </>;
 }

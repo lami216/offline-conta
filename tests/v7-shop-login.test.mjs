@@ -5,7 +5,7 @@ import { enroll } from "../lib/unified-access.ts";
 
 test("shop sign-in accepts a phone as both credentials and a short replacement on the same device",async t=>{
   const id="AKD-1111-2222-3333-4444-5555",phone="00220077";
-  const config={origin:"https://example.invalid",deviceKey:randomBytes(32).toString("hex"),keyHash:"test"};
+  const config={origin:"http://127.0.0.1:48120",deviceKey:randomBytes(32).toString("hex"),keyHash:"test"};
   const env={ALKARNA_DESKTOP:"1",ALKARNA_TEST_DEVICE_ID:id,NODE_ENV:"test"};
   for(const [key,value] of Object.entries(env)){
     const old=process.env[key];
@@ -15,11 +15,15 @@ test("shop sign-in accepts a phone as both credentials and a short replacement o
   const requests=[];
   let status=202;
   t.mock.method(globalThis,"fetch",async(url,options)=>{
+    if(url===config.origin+"/v7/pos/start"){
+      assert.equal(JSON.parse(options.body).ticket,"sample");
+      return Response.json({ok:true},{headers:{"set-cookie":"ct7_pos=synthetic-cookie-never-returned; HttpOnly"}});
+    }
     assert.equal(url,config.origin+"/v7/device/login");
     assert.equal(options.redirect,"error");
     assert.equal(options.cache,"no-store");
     requests.push(JSON.parse(options.body));
-    return Response.json(status===200?{status:"approved",mode:"cloud",ticket:"sample"}:{status:"pending"},{status});
+    return Response.json(status===200?{status:"approved",mode:"cloud",ticket:"sample",shopId:"synthetic",shopName:"Test"}:{status:"pending"},{status});
   });
   const login=async password=>{
     const result=await enroll(config,{username:phone,password},true);

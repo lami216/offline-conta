@@ -1,3 +1,4 @@
+import { isCloudRequest, localOnly } from "../../../lib/cloud-runtime.ts";
 import { getPrincipalFromRequest, SESSION_COOKIE, sessionCookieOptions, validSameOrigin } from "../../../lib/auth.ts";
 import { recover } from "../../../lib/password-recovery.ts";
 import { getDatabase } from "../../../lib/sqlite.ts";
@@ -5,6 +6,8 @@ import { getDatabase } from "../../../lib/sqlite.ts";
 export const runtime="nodejs";
 const fail=(status:number,error="invalid")=>Response.json({error},{status,headers:{"Cache-Control":"no-store"}});
 export async function POST(request:Request){
+  if(isCloudRequest(request))return localOnly();
+
   if(!validSameOrigin(request)||request.headers.get("x-alkarna-recovery")!=="1"||
     request.headers.get("content-type")?.split(";")[0]!=="application/json")return fail(403);
   if(Number(request.headers.get("content-length"))>8192)return fail(413);

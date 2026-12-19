@@ -1,3 +1,5 @@
+import { isCloudRequest } from "../../../lib/cloud-runtime.ts";
+import { cloudRoute } from "../../../lib/cloud-gateway.ts";
 import { requireValidLicense } from "../../../lib/license.ts";
 import { getPrincipalFromRequest, hasCapability } from "../../../lib/auth.ts";
 import { getDatabase } from "../../../lib/sqlite.ts";
@@ -7,6 +9,8 @@ import type { ActivityActor, ActivityRow } from "../../activity-types.ts";
 
 const integer=(raw:string|null,fallback:number,max=Number.MAX_SAFE_INTEGER)=>{if(raw===null||raw==="")return fallback;const value=Number(raw);if(!Number.isSafeInteger(value)||value<0||value>max)throw new Error("قيمة التصفح غير صالحة");return value;};
 export async function GET(request: Request) {
+  if(isCloudRequest(request))return cloudRoute(request,GET);
+
   const licenseDenied=await requireValidLicense();if(licenseDenied)return licenseDenied;
   const principal=await getPrincipalFromRequest(request);if(!principal)return Response.json({error:"غير مصرح"},{status:401});
   const url=new URL(request.url), exporting=url.searchParams.get("export")==="1";

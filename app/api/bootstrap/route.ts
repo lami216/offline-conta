@@ -1,3 +1,5 @@
+import { isCloudRequest } from "../../../lib/cloud-runtime.ts";
+import { cloudRoute } from "../../../lib/cloud-gateway.ts";
 import { accrueDueEmployees } from "../../../lib/payroll.ts";
 import { automaticActivity } from "../../../lib/activity.ts";
 import { requireValidLicense } from "../../../lib/license.ts";
@@ -16,7 +18,9 @@ import { accountTransferForMovement, accountTransfersByDocumentReference, canRea
 import { financialOperationDates, stockMovementOperationDates } from "../../../lib/operation-dates.ts";
 import { countsTowardBankIncomeOrExpenses, financialMovementKind, paymentAccountsByReference } from "../../bank-filters";
 
-export async function GET(request: Request) {const licenseDenied=await requireValidLicense();if(licenseDenied)return licenseDenied;
+export async function GET(request: Request) {
+  if(isCloudRequest(request))return cloudRoute(request,GET);
+const licenseDenied=await requireValidLicense();if(licenseDenied)return licenseDenied;
   const principal=await getPrincipalFromRequest(request);if(!principal)return Response.json({error:"غير مصرح"},{status:401});
   try {
     const db = await getDatabase();

@@ -60,7 +60,7 @@ export async function runMovementStatementScenarios({ cdp, command, database, sc
   };
   const exportExcel = async (buttonSelector, expected) => {
     const before = await evaluate('window.__statementExports.length'); await click(buttonSelector); await until(() => evaluate('Boolean(document.querySelector(".output-choice-dialog"))'), 'real output chooser'); await click('.output-choice-grid button:last-child');
-    await until(() => evaluate(`window.__statementExports.length>${before}`), 'actual Excel bytes'); const exported = await evaluate('window.__statementExports.at(-1)'); const cells = spreadsheetText(exported.bytes); assert(cells.includes(expected), 'The literal statement appears in actual exported Excel cells'); exports.push({ name: exported.name, bytes: exported.bytes.length, statement: expected });
+    await until(() => evaluate(`window.__statementExports.length>${before}`), 'actual Excel bytes'); const exported = await evaluate('window.__statementExports.at(-1)'); const cells = spreadsheetText(exported.bytes); assert(cells.includes(expected), 'The expected header or statement appears in actual exported Excel cells'); exports.push({ name: exported.name, bytes: exported.bytes.length, statement: expected });
   };
   const preview = async (source, note, capture = false) => {
     await view('bank-movements', '.bank-tab-movements .ledger-list'); await evaluate(`(()=>{const row=[...document.querySelectorAll('.bank-tab-movements .ledger-list tbody tr')].find(row=>[...row.cells].some(td=>td.textContent.trim()===${JSON.stringify(displayDocumentNumber(source))}));if(!row)throw Error('Missing bank preview source');row.click()})()`);
@@ -74,6 +74,22 @@ export async function runMovementStatementScenarios({ cdp, command, database, sc
     await view(role ? 'party-ledger' : 'financial-report', '.reports-workspace');
     if (role) { await fill('.party-ledger-role-select', role); await click('.party-ledger-filter .combobox-trigger'); await until(() => evaluate('Boolean(document.querySelector(".party-ledger-filter [role=listbox]"))'), 'ledger picker'); await evaluate(`(()=>{const o=[...document.querySelectorAll('.party-ledger-filter [role=option]')].find(o=>o.textContent.includes(${JSON.stringify(name)}));if(!o)throw Error('Missing statement account');o.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true}))})()`); }
     await textClick('.reports-workspace button', 'عرض الكل'); await until(() => evaluate('!document.querySelector(".report-loading")&&Boolean(document.querySelector(".report-body tbody tr"))'), 'real statement report');
+  };
+  const reportBalances = async number => {
+    const documentNumber = JSON.stringify(number);
+    await until(() => evaluate(`[...document.querySelectorAll('.report-body [data-column=documentNumber]')].some(td => td.textContent.trim()===${documentNumber})`), 'financial report balance row');
+    const state = await evaluate(`(()=>{
+      const cell=[...document.querySelectorAll('.report-body [data-column=documentNumber]')].find(td=>td.textContent.trim()===${documentNumber});
+      const row=cell.closest('tr'), change=row.querySelector('[data-column=balanceChange] .financial-amount');
+      return {
+        keys:[...row.querySelectorAll('[data-column]')].map(td=>td.dataset.column),
+        balances:['balanceBefore','balanceChange','balanceAfter'].map(key=>row.querySelector('[data-column='+key+']')?.textContent.trim().split(/\\s+/)[0]),
+        positive:change?.classList.contains('money-positive'),
+      };
+    })()`);
+    assert.deepEqual(state.keys,['occurredAt','paymentMethod','movementType','balanceBefore','balanceChange','balanceAfter','party','documentNumber']);
+    assert.deepEqual(state.balances,['0','+7','7']);
+    assert.equal(state.positive,true);
   };
   const reportStatement = async (number, expected) => { await until(() => evaluate(`(()=>{const t=document.querySelector('.report-body table');if(!t)return false;const i=[...t.querySelectorAll('th')].findIndex(e=>e.textContent.replace(/[↑↓]/g,'').trim()==='البيان'),r=[...t.querySelectorAll('tbody tr')].find(r=>[...r.cells].some(e=>e.textContent.trim()===${JSON.stringify(number)}));return i>=0&&r?.cells[i]?.textContent.trim()===${JSON.stringify(expected)}})()`), 'literal report statement'); };
   await evaluate(`(()=>{window.__statementPreviousPrinting=window.alkarnaPrinting;window.__statementExports=[];window.alkarnaPrinting={getSettings:async()=>({deviceName:null,profile:'a4'}),saveExport:async o=>{window.__statementExports.push({name:o.suggestedName,bytes:Array.from(o.data)});return{ok:true}}}})()`);
@@ -91,7 +107,7 @@ export async function runMovementStatementScenarios({ cdp, command, database, sc
     const legacyId = await command({ type: 'account-adjustment.post', accountId, direction: 'deposit', amount: 7, note: longNote }), legacy = await doc(legacyId), legacyMovement = await database.collection('financialMovements').findOne({ documentId: legacyId, type: 'manual-deposit', status: 'posted' });
     await movementCell(legacy, longNote); layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: '.bank-tab-movements', name: 'movement-statement-bank-ar', widths: [1280, 480] })); await evaluate('window.__smokeSetLocale("fr")'); layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: '.bank-tab-movements', name: 'movement-statement-bank-fr', widths: [480] })); await evaluate('window.__smokeSetLocale("ar")');
     await assertTextFits('.bank-tab-movements .movement-statement-cell', longNote); await preview(legacy, longNote, true); assert.deepEqual(await doc(legacyId), legacy); assert.deepEqual(await database.collection('financialMovements').findOne({ id: legacyMovement.id }), legacyMovement); assert.equal(await bank(), 7);
-    await report(null, null); await reportStatement(displayDocumentNumber(legacy), longNote);
+    await report(null, null); await reportBalances(displayDocumentNumber(legacy));
     const sourceFilter = '.financial-source-filter';
     const sourceTrigger = sourceFilter + ' .combobox-trigger';
     const toggleAll = sourceFilter + ' .financial-source-reset';
@@ -119,7 +135,7 @@ export async function runMovementStatementScenarios({ cdp, command, database, sc
     assert.deepEqual(await sourceChoices(), allSources.map(([source]) => [source,false]));
     assert(await evaluate('document.querySelector(".report-body tbody")?.textContent.trim()==="لا توجد حركات"'));
     await financialRequest(() => click(sourceFilter + ' input[value="manual-deposit"]'), { movementSource: 'manual-deposit' });
-    await reportStatement(displayDocumentNumber(legacy), longNote);
+    await reportBalances(displayDocumentNumber(legacy));
     await financialRequest(() => click(toggleAll), {}, ['movementSource']);
     assert.deepEqual(await sourceChoices(), allSources);
     await click(sourceTrigger);
@@ -158,9 +174,15 @@ export async function runMovementStatementScenarios({ cdp, command, database, sc
       await notesDocuments.deleteMany({ id: { $in: notesFixtures.map(row => row.id) } });
     }
     checkpoints.push('Financial sources can be cleared, filtered to one and selected again. Credit-note mode keeps both disabled selectors visible, applies the live direction filter, displays debt totals and restores the selected account on exit.');
-    const requestCount = cdp.network.length; await textClick('.report-sort-header', 'البيان'); await until(() => cdp.network.slice(requestCount).some(entry => typeof entry.url === 'string' && entry.url.includes('/api/reports?') && new URL(entry.url).searchParams.get('sortKey') === 'description' && new URL(entry.url).searchParams.get('sortDirection') === 'asc'), 'real statement sort request'); await reportStatement(displayDocumentNumber(legacy), longNote);
-    await exportExcel('.report-print-button', longNote); await voidBank(legacy); assert.equal(await bank(), 0);
-    checkpoints.push('A preexisting saved multiline note becomes visible in bank history, native/print preview and financial report/Excel without rewriting its source or cash; AR1280/480 and FR480 controls remain reachable');
+    await financialRequest(() => textClick('.report-sort-header', 'التغيير'), { sortKey: 'balanceChange', sortDirection: 'desc' });
+    await reportBalances(displayDocumentNumber(legacy));
+    await exportExcel('.report-print-button', 'الرصيد قبل');
+    const cashHeaders = spreadsheetText((await evaluate('window.__statementExports.at(-1)')).bytes);
+    const start = cashHeaders.indexOf('الرصيد قبل');
+    assert.deepEqual(cashHeaders.slice(start, start + 3), ['الرصيد قبل', 'التغيير', 'الرصيد بعد']);
+    assert(!cashHeaders.includes(longNote));
+    await voidBank(legacy); assert.equal(await bank(), 0);
+    checkpoints.push('Saved notes remain visible in bank history and native/print preview. Cash report and Excel show account balances, signed change and sortable columns without rewriting the source or cash; AR1280/480 and FR480 controls remain reachable');
 
     const partyNote = 'بيان العميل الخاص لا يُستبدل بعبارة استلام من الطرف', partyDocumentId = await command({ type: 'party-cash.post', partyId, direction: 'receive', amount: 11, paymentMethod: accountId, note: partyNote }), partyDocument = await doc(partyDocumentId);
     await report('customer', partyName); await reportStatement(displayDocumentNumber(partyDocument), partyNote); await exportExcel('.report-print-button', partyNote); await command({ type: 'party-cash.void', documentId: partyDocumentId }); assert.equal(await bank(), 0);

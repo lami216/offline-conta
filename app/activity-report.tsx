@@ -5,12 +5,11 @@ import { createPortal, flushSync } from "react-dom";
 import { Printer } from "lucide-react";
 import type { ActivityActor, ActivityEntityType, ActivityResult, ActivityRow } from "./activity-types";
 import ActivityDetailView, { activityPrimaryChange } from "./activity-detail-view";
-import { isDatedPost } from "../lib/activity-changes";
-import { validInvoiceDay } from "../lib/invoice-dates";
+import { isDatedPost, overnightInvoice } from "../lib/activity-changes";
+import { localShopDay, validInvoiceDay } from "../lib/invoice-dates";
 import { isPayrollDocumentKind, payrollOperationDates } from "../lib/operation-dates";
 import { readApiResponse } from "./api-response";
 import { documentKindLabel, type DocumentKind } from "./domain";
-import { localBusinessDay } from "./history-filters";
 import { translateApiError } from "./i18n/api-errors";
 import { formatAccountingMoney, formatAccountingNumber, formatInvoiceDayLabel } from "./i18n/formatting";
 import { useI18n } from "./i18n/provider";
@@ -70,9 +69,9 @@ const fieldLabels: Record<string, MessageKey> = {
   periodStart: "من تاريخ", periodEnd: "إلى تاريخ", currencyCode: "العملة",
   receivable: "مستحق لنا", payable: "مستحق علينا", reason: "السبب",
   cashAmount: "المبلغ", partyBalanceBefore: "الرصيد قبل الحركة", partyBalanceDelta: "تغيّر الرصيد", partyBalanceAfter: "الرصيد بعد الحركة",
-  color: "activity.accountColor",
+  color: "activity.accountColor", dayCutoff: "settings.dayCutoff",
 };
-const presentationMetadata = new Set(["id", "number", "sequence", "voucherSequence", "voucherPrefix", "settlementSequence", "revision", "createdAt", "updatedAt", "recordedAt", "voidedAt","recordedDay"]);
+const presentationMetadata = new Set(["id", "number", "sequence", "voucherSequence", "voucherPrefix", "settlementSequence", "revision", "createdAt", "updatedAt", "recordedAt", "voidedAt","recordedDay","overnightPosting"]);
 const actorKey = (actor: ActivityActor) => actor.id ?? actor.type;
 const trimName = (name: string) => name.trim().replace(/[<>:"/\\|?*]/g, " ");
 const stableField = (value: unknown): string => JSON.stringify(value) ?? "";
@@ -83,12 +82,13 @@ const numericFieldsWithCurrency = new Set([
 ]);
 
 const displayActivityDay = (day: string) => day.split("-").reverse().join("/");
+const activityTime = (row: ActivityRow) => overnightInvoice(row)?.recordedAt ?? row.recordedAt;
 
 function actualTimestamp(recordedAt: string) {
   const time = new Date(recordedAt);
   if (!Number.isFinite(time.getTime())) return "—";
   const clock = [time.getHours(), time.getMinutes(), time.getSeconds()].map(value => String(value).padStart(2, "0")).join(":");
-  return `${displayActivityDay(localBusinessDay(time))} ${clock}`;
+  return `${displayActivityDay(localShopDay(time))} ${clock}`;
 }
 
 function fetchActivity(filters: Filters, page: number, signal?: AbortSignal, through?: number, exportMode = false) {
@@ -101,7 +101,8 @@ function fetchActivity(filters: Filters, page: number, signal?: AbortSignal, thr
 
 export default function ActivityReport({ canExport, openDocument, outputDialog }: Props) {
   const { t, locale, dir, formatNumber } = useI18n();
-  const [draft, setDraft] = useState<Filters>(() => ({ from: localBusinessDay(), to: localBusinessDay(), action: "", actorId: "", entityType: "", search: "" }));
+  // Activity is searched by the actual local recording date, even before the shop closes.
+  const [draft, setDraft] = useState<Filters>(() => ({ from: localShopDay(), to: localShopDay(), action: "", actorId: "", entityType: "", search: "" }));
   const [query, setQuery] = useState(() => ({ filters: draft, page: 1, cycle: 0, through: undefined as number | undefined }));
   const [result, setResult] = useState<ActivityResult | null>(null);
   const [choices, setChoices] = useState<{ actions: string[]; actors: ActivityActor[] }>({ actions: [], actors: [] });
@@ -145,13 +146,21 @@ export default function ActivityReport({ canExport, openDocument, outputDialog }
   function change(key: keyof Filters, value: string) {
     setDraft(previous => ({ ...previous, [key]: value }));
   }
-  function activityLabel(action: string) {
-    if(action==="sale.post" || action==="purchase.post") return t("changes.otherDay")+" · "+t(action==="sale.post"?"فاتورة بيع":"فاتورة شراء");
+  function activityLabel(action: string, row?: ActivityRow) {
+    if (action === "day-cutoff.update") return t("تعديل") + " · " + t("settings.dayCutoff");
+    if (action === "sale.post" || action === "purchase.post") {
+      const kind = t(action === "sale.post" ? "فاتورة بيع" : "فاتورة شراء");
+      return row ? t(overnightInvoice(row) ? "changes.afterMidnight" : "changes.otherDay") + " · " + kind : kind;
+    }
     if (specificActions[action]) return t(specificActions[action]);
     const parts = action.split("."), group = groupLabels[parts[0]], verb = actionLabels[parts.at(-1) ?? ""];
     if (group && isDatedPost(action)) return t("changes.otherDay") + " · " + t(group);
     if (group && verb) return t(verb) + " · " + t(group);
     return group ? t(group) + " · " + t("activity.unknownAction") : t("activity.unknownAction");
+  }
+  function overnightReason(row: ActivityRow) {
+    const posted = overnightInvoice(row);
+    return posted ? t(posted.mode === "automatic" ? "changes.automaticDay" : "changes.overrideDay", { time: posted.time }) : "";
   }
   function entityLabel(row: ActivityRow) {
     const label = row.documentKind ? documentKindLabel({ kind: row.documentKind as DocumentKind }) : undefined;
@@ -177,7 +186,7 @@ export default function ActivityReport({ canExport, openDocument, outputDialog }
   }
   function changes(row: ActivityRow) {
     return row.changes.flatMap((change, index) => {
-      const displaySnapshot = (snapshot?: Record<string, unknown> | null) => {
+      const displaySnapshot = (snapshot?: Record<string, unknown> | null): Record<string, unknown> => {
         if (!snapshot) return {};
         if (isPayrollDocumentKind(snapshot.kind)) return { ...snapshot, occurredAt: payrollOperationDates(snapshot).recordedAt };
         if (snapshot.kind === "expense" && typeof snapshot.businessDate === "string") return { ...snapshot, occurredAt: snapshot.recordedAt };
@@ -206,10 +215,10 @@ export default function ActivityReport({ canExport, openDocument, outputDialog }
     }
     const description = [...new Set([row.reason, values?.note, values?.title, values?.partyName, values?.employeeName, name]
       .filter((value): value is string => typeof value === "string" && value.trim().length > 0))].join(" · ");
-    return [date, description].filter(Boolean).join("\n");
+    return [date, overnightReason(row), description].filter(Boolean).join("\n");
   }
   function cells(row: ActivityRow) {
-    return [actualTimestamp(row.recordedAt), activityLabel(row.action), row.entityType === "session" ? "—" : row.reference || "—", actorLabel(row.actor), summary(row) || (row.entityType === "session" ? "—" : entityLabel(row))];
+    return [actualTimestamp(activityTime(row)), activityLabel(row.action, row), row.entityType === "session" ? "—" : row.reference || "—", actorLabel(row.actor), summary(row) || (row.entityType === "session" ? "—" : entityLabel(row))];
   }
   async function output(choice: OutputChoice) {
     if (!result || pending || dirty || exporting || !canExport) return;
@@ -227,13 +236,13 @@ export default function ActivityReport({ canExport, openDocument, outputDialog }
         if (rows.length >= part.total || part.rows.length === 0) break;
       }
       if (controller.signal.aborted) return;
-      const base = trimName(title) + "-" + localBusinessDay();
+      const base = trimName(title) + "-" + localShopDay();
       if (choice === "excel") {
         const workbook = createXlsx([
           { name: title, rtl: dir === "rtl", rows: [headlines, ...rows.map(cells)] },
           { name: t("activity.details"), rtl: dir === "rtl", rows: [
             [...headlines.slice(0, 4), t("البيان"), t("قبل"), t("بعد")],
-            ...rows.flatMap(row => changes(row).map(change => [actualTimestamp(row.recordedAt), activityLabel(row.action), row.reference || "—", actorLabel(row.actor), change.label, change.before, change.after])),
+            ...rows.flatMap(row => changes(row).map(change => [actualTimestamp(activityTime(row)), activityLabel(row.action, row), row.reference || "—", actorLabel(row.actor), change.label, change.before, change.after])),
           ] },
         ]);
         const saved = await saveExcelFile(base, workbook);
@@ -255,7 +264,7 @@ export default function ActivityReport({ canExport, openDocument, outputDialog }
   function renderRows(rows: ActivityRow[], printable: boolean) {
     return <table className="erp-table activity-table">
       <thead><tr>{headlines.map(label => <th key={label}>{label}</th>)}{!printable && <th>{t("activity.details")}</th>}</tr></thead>
-      <tbody>{rows.map(row => <tr key={row.id} data-activity-action={!printable ? row.action : undefined}>{cells(row).map((value, index) => <td key={headlines[index]} className={index === 0 ? "activity-time-cell" : index === 2 ? "activity-reference-cell" : undefined} title={value}>{index === 0 ? <time dateTime={row.recordedAt} dir="ltr">{value}</time> : <bdi>{value}</bdi>}</td>)}
+      <tbody>{rows.map(row => <tr key={row.id} data-activity-action={!printable ? row.action : undefined}>{cells(row).map((value, index) => <td key={headlines[index]} className={index === 0 ? "activity-time-cell" : index === 2 ? "activity-reference-cell" : undefined} title={value}>{index === 0 ? <time dateTime={activityTime(row)} dir="ltr">{value}</time> : <bdi>{value}</bdi>}</td>)}
         {!printable && <td><button type="button" className="soft" onClick={() => setDetail(row)}>{t("activity.details")}</button></td>}
       </tr>)}</tbody>
     </table>;
@@ -301,11 +310,12 @@ export default function ActivityReport({ canExport, openDocument, outputDialog }
     {detail && <dialog className="activity-detail modal-card" ref={dialogRef} onClose={() => setDetail(null)} aria-label={t("activity.details")}>
       <div className="activity-detail-heading">
         <div>
-          <h2>{activityLabel(detail.action)}</h2>
+          <h2>{activityLabel(detail.action, detail)}</h2>
+          {overnightInvoice(detail) && <p>{overnightReason(detail)}</p>}
           <p className="activity-detail-meta">
             {detail.entityType === "document" && detail.reference && detail.reference !== detail.entityId &&
               <span>{t("رقم المستند")} <bdi>{detail.reference}</bdi></span>}
-            <span>{t("invoice.actualRecordedAt")} <time dateTime={detail.recordedAt} dir="ltr">{actualTimestamp(detail.recordedAt)}</time></span>
+            <span>{t("invoice.actualRecordedAt")} <time dateTime={activityTime(detail)} dir="ltr">{actualTimestamp(activityTime(detail))}</time></span>
             <span>{t("activity.actor")} <bdi>{actorLabel(detail.actor)}</bdi></span>
           </p>
           {detail.origin === "imported" && <p>{t("activity.imported")}</p>}

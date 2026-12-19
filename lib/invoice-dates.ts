@@ -1,4 +1,6 @@
-type InvoiceDateSource = { kind?: unknown; invoiceDateVersion?: unknown; legacyInvoiceTimestamp?: unknown; operationDateVersion?: unknown; businessDate?: unknown; occurredAt?: unknown; recordedAt?: unknown; createdAt?: unknown };
+import { beforeShopCutoff, cutoffFields, shopDayAt } from "./shop-day.ts";
+
+type InvoiceDateSource = { dayCutoff?: unknown; kind?: unknown; invoiceDateVersion?: unknown; legacyInvoiceTimestamp?: unknown; operationDateVersion?: unknown; businessDate?: unknown; occurredAt?: unknown; recordedAt?: unknown; createdAt?: unknown };
 
 class InvoiceDateTimeError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -16,12 +18,12 @@ export function localShopDay(now = new Date()): string {
   return `${String(now.getFullYear()).padStart(4, "0")}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
-export function invoiceCreateDateTime(value: unknown, now = new Date()) {
-  const day = value === undefined ? localShopDay(now) : validInvoiceDay(value);
+export function invoiceCreateDateTime(value: unknown, now = new Date(), dayCutoff = "00:00") {
+  const day = value === undefined ? (dayCutoff === "00:00" ? localShopDay(now) : shopDayAt(now, dayCutoff)) : validInvoiceDay(value);
   if (!day) throw new InvoiceDateTimeError("تاريخ الفاتورة غير صالح");
   if (!Number.isFinite(now.valueOf())) throw new InvoiceDateTimeError("وقت تسجيل الفاتورة غير صالح", 500);
   const recordedAt = now.toISOString();
-  return { invoiceDateVersion: 1 as const, businessDate: day, occurredAt: recordedAt, recordedAt, createdAt: recordedAt };
+  return { ...cutoffFields(dayCutoff), invoiceDateVersion: 1 as const, businessDate: day, occurredAt: recordedAt, recordedAt, createdAt: recordedAt };
 }
 
 function validLegacyInstant(value: unknown): value is string {
@@ -55,9 +57,9 @@ export function invoiceEffectiveDay(document: InvoiceDateSource): string {
 
 export function invoiceReportingFields(document: InvoiceDateSource) {
   const operationDay = document.operationDateVersion === 1 ? validInvoiceDay(document.businessDate) : null;
-  if (operationDay) return { operationDateVersion: 1 as const, businessDate: operationDay, ...(typeof document.recordedAt === "string" ? { recordedAt: document.recordedAt } : {}) };
+  if (operationDay) return { ...cutoffFields(document.dayCutoff), operationDateVersion: 1 as const, businessDate: operationDay, ...(typeof document.recordedAt === "string" ? { recordedAt: document.recordedAt } : {}) };
   return document.kind === "sale" || document.kind === "purchase"
-    ? { businessDate: invoiceEffectiveDay(document), ...(document.invoiceDateVersion === 1 ? { invoiceDateVersion: 1 as const } : {}), ...(typeof document.recordedAt === "string" ? { recordedAt: document.recordedAt } : {}) }
+    ? { ...cutoffFields(document.dayCutoff), businessDate: invoiceEffectiveDay(document), ...(document.invoiceDateVersion === 1 ? { invoiceDateVersion: 1 as const } : {}), ...(typeof document.recordedAt === "string" ? { recordedAt: document.recordedAt } : {}) }
     : {};
 }
 
@@ -80,7 +82,7 @@ export function accountingDateSortKey(row: { businessDate?: unknown; occurredAt?
   return `${validInvoiceDay(row.businessDate) ?? occurredAt.slice(0, 10)}|${occurredAt}`;
 }
 
-export function partyLedgerDateSortKey(row: Pick<InvoiceDateSource, "invoiceDateVersion" | "businessDate" | "occurredAt">): string {
+export function partyLedgerDateSortKey(row: Pick<InvoiceDateSource, "dayCutoff" | "invoiceDateVersion" | "businessDate" | "occurredAt">): string {
   const occurredAt = String(row.occurredAt ?? "");
   const accountingDay = row.invoiceDateVersion === 1 ? validInvoiceDay(row.businessDate) : null;
   const ledgerDay = accountingDay ?? occurredAt.slice(0, 10);
@@ -90,6 +92,7 @@ export function partyLedgerDateSortKey(row: Pick<InvoiceDateSource, "invoiceDate
   // Use the clock shown in the statement, keeping the recorded instant as a tie-breaker.
   // Converting with the offset of the recorded instant avoids DST shifts on a backdated day.
   const local = new Date(recorded.valueOf() - recorded.getTimezoneOffset() * 60_000).toISOString();
-  const displayTime = accountingDay ? accountingDay + local.slice(10) : local;
+  const overnight = accountingDay && beforeShopCutoff(recorded, row.dayCutoff);
+  const displayTime = accountingDay ? accountingDay + (overnight ? "Z" : "") + local.slice(10) : local;
   return `${ledgerDay}|${displayTime}|${recorded.toISOString()}`;
 }

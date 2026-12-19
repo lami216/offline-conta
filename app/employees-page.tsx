@@ -50,7 +50,8 @@ export default function EmployeesPage({data,run,openDoc,sourceId,clearSource,reg
   const openingStale=openingOpen&&(openingEditing?(!openingCurrent||openingCurrent.status!=="posted"||Number(openingCurrent.revision??0)!==Number(openingEditing.revision??0)):Boolean(activeOpening));
   const openingAmount=Number(opening.amount),openingValid=opening.amount.trim()!==""&&Number.isFinite(openingAmount)&&openingAmount>0&&Boolean(opening.occurredAt)&&opening.occurredAt<=openingMaxDate&&(!openingEditing||reason.trim()!=="");
   const openingSigned=opening.direction==="payable"?openingAmount:-openingAmount,openingPrevious=openingEditing?(openingEditing.employeeOpeningDirection==="receivable"?-openingEditing.total:openingEditing.total):0;
-  const currentDay=useCurrentShopDay(), firstResumeDay=employee && employee.startDate>currentDay ? employee.startDate : currentDay;
+  const currentDay=useCurrentShopDay(), civilDay=localBusinessDay();
+  const firstResumeDay=employee && employee.startDate>civilDay ? employee.startDate : civilDay;
   const chosenResumeDay=resumeDate||firstResumeDay;
   const originalAccount=editing && data.paymentAccounts.find(account=>account.id===editing.paymentMethod);
   const editAccounts=originalAccount && !accounts.some(account=>account.id===originalAccount.id) ? [...accounts,originalAccount] : accounts;
@@ -130,7 +131,7 @@ export default function EmployeesPage({data,run,openDoc,sourceId,clearSource,reg
           <label>{tr("نوع الحركة")}<select value={payment.direction} onChange={event=>setPayment({...payment,direction:event.target.value as PaymentDirection})}><option value="withdraw">{tr("سحب العامل")}</option><option value="deposit">{tr("إيداع العامل")}</option></select></label>
           <label>{tr("المبلغ")}<input type="number" step="0.01" min="0.01" required value={payment.amount} onChange={event=>setPayment({...payment,amount:event.target.value})}/></label>
           <label>{tr("وسيلة الدفع")}<select required value={payment.paymentMethod} onChange={event=>setPayment({...payment,paymentMethod:event.target.value})}><option value="">{tr("اختر وسيلة الدفع")}</option>{editAccounts.map(account=><option key={account.id} value={account.id}>{account.name}</option>)}</select></label>
-          <label>{tr("التاريخ")}<input type="date" required min={paymentDateFloor} max={currentDay} value={payment.occurredAt||(editing?"":currentDay)} onChange={event=>setPayment({...payment,occurredAt:!editing&&event.target.value===localBusinessDay()?"":event.target.value})}/></label>
+          <label>{tr("التاريخ")}<input type="date" required min={paymentDateFloor} max={civilDay} value={payment.occurredAt||(editing?"":currentDay)} onChange={event=>setPayment({...payment,occurredAt:!editing&&event.target.value===currentDay?"":event.target.value})}/></label>
           <label className="employee-wide">{tr("ملاحظة")}<input value={payment.note} onChange={event=>setPayment({...payment,note:event.target.value})}/></label>
           {editing&&<label className="employee-wide">{tr("سبب التعديل")}<input required value={reason} onChange={event=>setReason(event.target.value)}/></label>}
           <p className="employee-hint">{tr(payment.direction==="withdraw"?"سحب العامل ينقص رصيده، ويمكن تسجيل سلفة تتجاوز المستحق.":"إيداع العامل يزيد رصيده ويضيف المبلغ إلى وسيلة الدفع المختارة.")}</p>

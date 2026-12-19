@@ -30,7 +30,7 @@ test("expense defaults and all-time controls remain explicit", () => {
   assert.match(expenses, /useSessionDraft\("expense-date-choice",""\)/);
   assert.match(expenses, /const today=useCurrentShopDay\(\)/);
   assert.match(expenses, /editingExpenseId\|\|expenseDateChoice\?\{occurredAt:date\}:\{useSaveDay:true\}/);
-  assert.match(expenses, /useState\(today\).*historyAllTime/s);
+  assert.match(expenses, /\[historyFrom,setHistoryFrom,historyTo,setHistoryTo\]=useShopRange\(today\).*historyAllTime/s);
   assert.match(expenses, /allTime=\{historyAllTime&&!historyQuery\.trim\(\)\}/);
   assert.match(expenses, /onAllTime=\{\(\)=>applyExpenseFilters\(expenseAllTimeMode\(\)\)\}/);
 });

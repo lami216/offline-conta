@@ -1,5 +1,7 @@
 import { isDatedPost } from "./activity-changes.ts";
 import { invoiceEffectiveDay, localShopDay } from "./invoice-dates.ts";
+import { shopDayAt, MIDNIGHT } from "./shop-day.ts";
+import { SHOP_DAY_SETTINGS_ID, getDayCutoff } from "./shop-day-settings.ts";
 import { randomUUID } from "node:crypto";
 import type { SqliteDatabase, SqliteSession, DbDocument } from "./sqlite.ts";
 import { getPrincipalFromRequest, hasCapability, type Principal, type Capability } from "./auth.ts";
@@ -27,6 +29,8 @@ const fields: Record<string, string[]> = {
   session: ["id","username","name"],
 };
 fields.document.push("recordedDay", "paymentAccountName", "fromAccountName", "toAccountName", "accountAdjustmentDirection", "expenseCategoryName", "partyOpeningDirection", "stockDelta");
+fields.document.push("dayCutoff", "overnightPosting");
+fields.settings.push("dayCutoff");
 fields.product.push("packSize", "boxPrice", "boxCost");
 const lineFields = ["id","productId","description","quantity","unitPrice","lineTotal","lineTotalMode","costAtSale","grossProfit","warehouseId"];
 const pick = (row: Row, keys: string[]) => {
@@ -58,12 +62,16 @@ export async function activityNotice(db: SqliteDatabase, actor: ActivityActor, a
 }
 const collectionTypes: Record<string, ActivityEntityType> = { documents:"document", products:"product", productCategories:"product-category", parties:"party", employees:"employee", warehouses:"warehouse", paymentAccounts:"payment-account", expenseCategories:"expense-category", users:"user", appSettings:"settings" };
 function primaryTarget(action: string, input: Row): Target {
+  if (action === "day-cutoff.update") return { collection: "appSettings", entityType: "settings", id: SHOP_DAY_SETTINGS_ID };
   const group = action.split(".")[0], create = /\.(?:post|create)$/.test(action);
   const collection = group === "product" ? "products" : group === "product-category" ? "productCategories" : group === "warehouse" ? "warehouses" : ["party","trader"].includes(group) ? "parties" : group === "employee" ? "employees" : group === "payment-account" || group === "account-opening-balance-correction" ? "paymentAccounts" : group === "expense-category" ? "expenseCategories" : group === "users" ? "users" : action.startsWith("settings.") ? "appSettings" : "documents";
   return { collection, entityType: collectionTypes[collection], id: create && group!=="account-opening-balance-correction" ? "" : text(input.documentId ?? input.id ?? input.transferId ?? input.accountId ?? input.warehouseId) };
 }
 async function loadTarget(db: SqliteDatabase, target: Target, action: string) {
   if (!target.id) return null;
+  if (target.entityType === "settings" && target.id === SHOP_DAY_SETTINGS_ID) {
+    return { id: target.id, dayCutoff: await getDayCutoff(db) };
+  }
   const criteria = target.collection === "warehouses" || target.collection === "appSettings"
     ? { $or: [{ id: target.id }, { _id: target.id }] } : { id: target.id };
   const stored = await db.collection(target.collection).findOne(criteria);
@@ -153,9 +161,21 @@ export async function finishActivity(db: SqliteDatabase, capture: ActivityCaptur
   if(!primary.id||!changes.some(change=>change.entityType===primary.entityType&&change.entityId===primary.id)){const first=changes[0];primary={collection:"",entityType:first.entityType,id:first.entityId};}
   const primaryChange=changes.find(change=>change.entityType===primary.entityType&&change.entityId===primary.id),value=primaryChange?.after??primaryChange?.before;
   if (isDatedPost(capture.action) && value && typeof value.recordedAt === "string" && Number.isFinite(Date.parse(value.recordedAt))) {
-    value.recordedDay = localShopDay(new Date(value.recordedAt));
+    const stamp = new Date(value.recordedAt);
+    value.recordedDay = localShopDay(stamp);
+    // Freeze the reason at posting time. A later cutoff change, correction or
+    // restore must not turn an automatic rollover into a manual date alert.
+    if (typeof value.dayCutoff === "string") {
+      const expected = shopDayAt(stamp, value.dayCutoff);
+      if (expected !== value.recordedDay) {
+        const selected = capture.action === "expense.post" || capture.action === "employee-payment.post"
+          ? capture.input.occurredAt : capture.input.businessDate;
+        value.overnightPosting = selected === undefined && value.businessDate === expected ? "automatic" : "manual";
+      }
+    }
   }
   let reference=primary.entityType==="document"?displayDocumentNumber(value??{}):String(value?.name??value?.username??primary.id);
+  if (capture.action === "day-cutoff.update") reference = String(value?.dayCutoff ?? MIDNIGHT);
   if(capture.action.startsWith("account-opening-balance-correction.")||capture.action==="payment-account.create"){const movement=await db.collection("financialMovements").findOne(capture.action==="payment-account.create"?{paymentMethod:primary.id,type:"opening-balance"}:{$or:[{id:resultId},{id:text(capture.input.movementId??capture.input.documentId)}]});if(movement)reference=displayFinancialMovementDocumentNumber(movement);}
   return appendActivity(db,{action:capture.action,entityType:primary.entityType,entityId:primary.id,reference,actor:capture.actor,origin:capture.origin,changes,...(value?.kind?{documentKind:String(value.kind)}:{}),...(value?.businessDate?{businessDate:String(value.businessDate)}:{}),...(text(capture.input.reason)?{reason:text(capture.input.reason)}:{})});
 }
@@ -192,7 +212,9 @@ export function canReadActivityChange(change: ActivityChange, principal: Princip
     case "expense-category": return any(principal,"expenses.view");
     case "product-category": return any(principal,"products.view");
     case "user": case "session": return any(principal,"settings.users.manage");
-    case "settings": return any(principal,"settings.branding.manage");
+    case "settings": return change.entityId === SHOP_DAY_SETTINGS_ID
+      ? principal.principalType === "owner" || principal.principalType === "local"
+      : any(principal,"settings.branding.manage");
     case "backup": return any(principal,"settings.backup.manage");
     case "import": return any(principal,"settings.legacy.import");
   }

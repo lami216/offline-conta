@@ -214,6 +214,8 @@ export interface BootstrapData {
   principal: { principalType: "local" | "owner" | "user"; name: string; permissions: string[] };
   branding: InvoiceBrandingSettings;
   currency: CurrencySettings;
+  /** Local HH:mm boundary. An older bootstrap uses midnight. */
+  dayCutoff?: string;
   /** Informational only; product.create allocates the authoritative value atomically. */
   nextProductCode: number;
   /** Informational previews; posting remains authoritative and allocates atomically. */

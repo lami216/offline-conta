@@ -9,6 +9,7 @@ import { peekNextDocumentSequence, ensureStockSettlementNumberingReady, displayS
 import { calculatePartyFinancialSummaries } from "../../party-metrics";
 import { productsWithCurrentCosts } from "../../../lib/product-cost.ts";
 import { getInvoiceBranding } from "../../../lib/invoice-branding";
+import { getDayCutoff } from "../../../lib/shop-day-settings.ts";
 import { getCurrencySettings } from "../../../lib/currency-settings";
 import { classifyStockMovementType, collapseLegacyStockEditMovements } from "../../stock-movement";
 import { accountTransferForMovement, accountTransfersByDocumentReference, canReadOperationalDocument, financialMovementStatement, financialTransferStatement, isAccountTransferMovement, isEffectiveFinancialMovement, resolveCurrentPartyName, withLegacyFinancialDocumentNotes } from "../../../lib/document-read-model";
@@ -22,7 +23,7 @@ export async function GET(request: Request) {const licenseDenied=await requireVa
     await ensureStockSettlementNumberingReady(db);
     await db.transaction(session => automaticActivity(db,()=>accrueDueEmployees(db, session)));
 
-    const [parties, warehouses, products, categories, documents, movements, financialMovements, paymentAccounts, accountTransfers, productCounter, nextSale, nextPurchase, nextExpense, branding, currency] = await Promise.all([
+    const [parties, warehouses, products, categories, documents, movements, financialMovements, paymentAccounts, accountTransfers, productCounter, nextSale, nextPurchase, nextExpense, branding, currency, dayCutoff] = await Promise.all([
       db.collection("parties").find().sort({ name: 1 }).toArray(), db.collection("warehouses").find().sort({ isSalesDefault: -1, name: 1 }).toArray(),
       db.collection("products").find().sort({ name: 1 }).toArray(), db.collection("productCategories").find().sort({ name: 1 }).toArray(), db.collection("documents").find().sort({ occurredAt: -1 }).toArray(),
       db.collection("stockMovements").find().sort({ occurredAt: -1 }).toArray(),
@@ -30,7 +31,7 @@ export async function GET(request: Request) {const licenseDenied=await requireVa
       db.collection("paymentAccounts").find().sort({ createdAt: 1 }).toArray(),
       db.collection("accountTransfers").find().sort({ occurredAt: -1 }).toArray(),
       db.collection<{ _id: string; value: number }>("counters").findOne({ _id: "productSequence" }),
-      peekNextDocumentSequence(db, "sale"), peekNextDocumentSequence(db, "purchase"), peekNextDocumentSequence(db, "expense"), getInvoiceBranding(db), getCurrencySettings(db),
+      peekNextDocumentSequence(db, "sale"), peekNextDocumentSequence(db, "purchase"), peekNextDocumentSequence(db, "expense"), getInvoiceBranding(db), getCurrencySettings(db), getDayCutoff(db),
     ]);
     const clean = (rows: Array<Record<string, unknown>>) => rows.map(({ _id, ...row }) => ({ id: row.id ?? String(_id), ...row }));
     const postedCostDocuments=documents.filter(document=>document.status==="posted"&&["purchase","adjustment"].includes(String(document.kind)));
@@ -112,6 +113,6 @@ export async function GET(request: Request) {const licenseDenied=await requireVa
         number: displayFinancialMovementDocumentNumber({ documentNumber: transfer.number }, document),
       };
     }) : [];
-    return Response.json({ branding, currency, employeeOpeningHistory:hasCapability(principal,"employees.view")?clean(documents.filter(document=>document.kind==="employee-opening")):[], employees:hasCapability(principal,"employees.view")?clean(await db.collection("employees").find({isDeleted:{$ne:true}}).sort({name:1}).toArray()):[], principal:{principalType:principal.principalType,name:principal.name,permissions:principal.permissions}, parties:exposedParties, warehouses:clean(warehouses), products:exposedProducts, categories:cleanCategories, expenseCategories:clean(await db.collection("expenseCategories").find().sort({name:1}).toArray()), documents:allowedDocuments, movements:hasCapability(principal,"warehouses.inventory.view")?cleanMovements:[], financialMovements:clean(bankMovements), partyFinancialSummaries, paymentAccounts:selectorAccounts, accountTransfers:clean(visibleTransfers), nextProductCode, nextDocumentSequences:{sale:nextSale,purchase:nextPurchase,expense:nextExpense} });
+    return Response.json({ branding, currency, dayCutoff, employeeOpeningHistory:hasCapability(principal,"employees.view")?clean(documents.filter(document=>document.kind==="employee-opening")):[], employees:hasCapability(principal,"employees.view")?clean(await db.collection("employees").find({isDeleted:{$ne:true}}).sort({name:1}).toArray()):[], principal:{principalType:principal.principalType,name:principal.name,permissions:principal.permissions}, parties:exposedParties, warehouses:clean(warehouses), products:exposedProducts, categories:cleanCategories, expenseCategories:clean(await db.collection("expenseCategories").find().sort({name:1}).toArray()), documents:allowedDocuments, movements:hasCapability(principal,"warehouses.inventory.view")?cleanMovements:[], financialMovements:clean(bankMovements), partyFinancialSummaries, paymentAccounts:selectorAccounts, accountTransfers:clean(visibleTransfers), nextProductCode, nextDocumentSequences:{sale:nextSale,purchase:nextPurchase,expense:nextExpense} });
   } catch (error) { log("error", "api.bootstrap.failed", { error }); return Response.json({ error: "تعذر تحميل البيانات" }, { status: 500 }); }
 }

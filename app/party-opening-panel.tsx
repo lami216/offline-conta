@@ -6,7 +6,6 @@ import type { DocumentRecord, Party } from "./domain";
 import { money } from "./domain";
 import { partyNet } from "./party-balance";
 import { useCurrentShopDay } from "./use-current-shop-day";
-import { localBusinessDay } from "./history-filters";
 import { invoiceHistoryDisplayDay } from "./invoice-date-display";
 import { validInvoiceDay } from "../lib/invoice-dates";
 import { useAppConfirm } from "./app-confirm";
@@ -58,7 +57,7 @@ function OpeningFields({ value, onChange, disabled = false, editing = false }: {
     <label>{copy.amount}<input type="number" inputMode="decimal" step="any" min="0" required value={value.amount}
       disabled={disabled} onChange={event => onChange({ ...value, amount: event.target.value })}/></label>
     <label>{copy.date}<input type="date" dir="ltr" required value={value.businessDate || (editing ? "" : today)} disabled={disabled}
-      onChange={event => onChange({ ...value, businessDate: !editing && event.target.value === localBusinessDay() ? "" : event.target.value })}/></label>
+      onChange={event => onChange({ ...value, businessDate: !editing && event.target.value === today ? "" : event.target.value })}/></label>
     <button type="button" className="soft party-opening-note-toggle" disabled={disabled} aria-expanded={noteExpanded} aria-controls={noteId}
       onClick={() => setNoteExpanded(current => !current)}>{copy.note}</button>
     {noteExpanded && <label id={noteId} className="party-opening-note">{copy.note}<input value={value.note} maxLength={1000} disabled={disabled}

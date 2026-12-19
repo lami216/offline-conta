@@ -14,4 +14,16 @@ test("adjustments reject a no-op before creating ADJ",()=>{
   assert.match(block,/لا يوجد تغيير في المخزون لاعتماده/);
   assert.ok(block.indexOf("effectiveInput")<block.indexOf('baseDocument("adjustment", "ADJ")'));
 });
-test("normal first-open ranges use the local business day",()=>{assert.match(app,/function useBankScope\(\)\{const today=localBusinessDay\(\)/);assert.match(app,/function PartyPage[\s\S]*?const today=localBusinessDay\(\),\[from,setFrom\]=useState\(today\),\[to,setTo\]=useState\(today\)/);assert.match(app,/function Warehouses[\s\S]*?const today=localBusinessDay\(\),\[draftFrom,setDraftFrom\]=useState\(today\),\[draftTo,setDraftTo\]=useState\(today\)/);assert.match(app,/function Reports[\s\S]*?const today=localBusinessDay\(\),\[draftFrom,setDraftFrom\]=useState\(today\),\[draftTo,setDraftTo\]=useState\(today\)/);assert.match(app,/useState\(dateFilter \? today : ""\)/)});
+test("first-open ranges follow the configured shop day and explicit periods stay separate",()=>{
+  assert.match(app,/const today = useShopClock\(data\.dayCutoff\)/);
+  assert.match(app,/<ShopDayContext\.Provider value=\{today\}>/);
+  for (const name of ["useBankScope","PartyPage","Warehouses","Records","Reports","Recent"]) {
+    const start=app.indexOf("function "+name+"(");
+    assert.notEqual(start,-1,name);
+    const body=app.slice(start).split("\nfunction ",1)[0];
+    assert.match(body,/today\s*=\s*useCurrentShopDay\(\)/,name);
+    if (name==="Recent") assert.match(body,/useShopRange\(dateFilter \? today : ""\)/);
+    else assert.match(body,/useShopRange\(today\)/,name);
+    if (name==="useBankScope"||name==="Reports") assert.match(body,/useShopPeriod\(today\)/,name);
+  }
+});

@@ -208,7 +208,7 @@ test('a selected future reporting day cannot change expiry validation of an othe
   const before = await snapshot(); assert.equal((await post(sale({ businessDate: '2020-01-01' }))).status, 400); assert.deepEqual(await snapshot(), before, 'Backdating is not permission to sell an already expired product');
 });
 
-test('all commercial reports filter the selected day before totals/pages but current cash, inventory and action reports stay current', async () => {
+test('original tenders follow the commercial day before totals/pages and stock retains its physical posting day', async () => {
   await command(purchase({ businessDate: '2026-02-27' }));
   await command(sale({ businessDate: '2026-02-28' })); await command(sale({ businessDate: '2026-03-01', lines: [{ productId: 'p', quantity: 1, piecePrice: 30 }] }));
   const before = await snapshot();
@@ -216,8 +216,10 @@ test('all commercial reports filter the selected day before totals/pages but cur
   assert.equal((await report('purchases', '2026-02-27')).summary.total, 100);
   const overview = await report('overview', '2026-02-28'); assert.deepEqual([overview.summary.salesCost, overview.summary.ownerAvailableProfit], [20, 20]);
   assert.equal(overview.invoices[0].businessDate, '2026-02-28'); assert.equal(overview.overviewDetails.sales[0].businessDate, '2026-02-28');
-  assert.equal((await report('financial', '2026-02-28')).rows.length, 0); assert.equal((await report('stock', '2026-02-28')).rows.length, 0);
-  const today = new Date().toISOString().slice(0, 10); assert.equal((await report('financial', today)).summary.net, -30); assert.equal((await report('stock', today)).summary.netChange, 7);
+  assert.equal((await report('financial', '2026-02-27')).summary.net, -100);
+  assert.equal((await report('financial', '2026-02-28')).summary.net, 40);
+  assert.equal((await report('financial', '2026-03-01')).summary.net, 30); assert.equal((await report('stock', '2026-02-28')).rows.length, 0);
+  const today = new Date().toISOString().slice(0, 10); assert.equal((await report('financial', today)).rows.length, 0); assert.equal((await report('stock', today)).summary.netChange, 7);
   const page = await report('sales', '2026-02-01', '2026-03-31', { unpaged: false, page: 2, pageSize: 1, sortKey: 'occurredAt', sortDirection: 'asc' });
   assert.equal(page.summary.netSales, 70); assert.equal(page.meta.totalRows, 2); assert.equal(page.rows[0].businessDate, '2026-03-01');
   const grouped = await report('sales', '2026-02-28', '2026-02-28', { groupBy: 'product' }); assert.deepEqual([grouped.summary.soldQuantity, grouped.summary.netSales], [2, 40]);
@@ -338,7 +340,7 @@ test('an explicit legacy correction round-trips without inventing a clock and ne
   assert.equal(corrected.occurredAt,old.occurredAt);
   assert.equal(corrected.recordedAt,undefined);assert.equal(corrected.createdAt,undefined);
   assert.equal(invoiceEffectiveDay(corrected),'2024-02-29');
-  assert.equal((await report('financial','2024-02-29')).rows.length,0);
+  assert.equal((await report('financial','2024-02-29')).summary.net,40);
   assert.equal((await report('stock','2024-02-29')).rows.length,0);
   assert.equal((await report('sales','2024-02-29')).summary.netSales,40);
   assert.deepEqual(await economicState(),before);

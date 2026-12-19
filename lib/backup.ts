@@ -69,12 +69,20 @@ function repairBackupPayroll(backup: ContaBackup): ContaBackup {
 }
 const nonempty = (v: unknown) => typeof v === "string" && v.length > 0;
 function unique(rows: Document[], field: string, label: string, optional = false) { const seen = new Set<string>(); for (const row of rows) { const v = row[field]; if (optional && !nonempty(v)) continue; if (!nonempty(v) || seen.has(v)) throw new Error(`${label} مكرر أو غير صالح`); seen.add(v); } return seen; }
+import { validDayCutoff } from "./shop-day.ts";
+import { SHOP_DAY_SETTINGS_ID } from "./shop-day-settings.ts";
+
 export function validateInvariants(b: ContaBackup) {
+  const cutoffs = (b.collections.appSettings ?? []).filter(row => row._id === SHOP_DAY_SETTINGS_ID);
+  if (cutoffs.length > 1 || cutoffs.some(row => !validDayCutoff(row.dayCutoff))) throw new Error("وقت انتهاء اليوم المحاسبي غير صالح");
   validateActivityRecords(b.collections.auditEvents);
   validateVoucherNumberingSnapshot(b.collections.documents,b.collections.financialMovements);
   for(const document of b.collections.documents)assertInvoiceDateSnapshot(document);
   for (const name of ["documents", "stockMovements", "financialMovements", "accountTransfers"] as const) {
-    for (const row of b.collections[name]) assertOperationDateSnapshot(row);
+    for (const row of b.collections[name]) {
+      if (row.dayCutoff !== undefined && !validDayCutoff(row.dayCutoff)) throw new Error("وقت انتهاء اليوم المحاسبي غير صالح");
+      assertOperationDateSnapshot(row);
+    }
   }
   validatePayrollSnapshot(b.collections.employees??[], b.collections.documents, b.collections.financialMovements, b.collections.auditEvents);
   const products=unique(b.collections.products,"id","معرف المنتج"),categories=unique(b.collections.productCategories??[],"id","معرف الفئة"),warehouses=new Set(b.collections.warehouses.map(w=>String(w._id??w.id))),accounts=unique(b.collections.paymentAccounts,"id","معرف الحساب");

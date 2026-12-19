@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { ChevronDown, Minus, Plus, X } from "lucide-react";
 import { useI18n } from "../app/i18n/provider";
 import { useCurrentShopDay } from "./use-current-shop-day";
-import { localShopDay } from "../lib/invoice-dates.ts";
 import { money } from "../app/domain";
 import { addMethod, decimal, round, packing, pricePair, removeMethod, withManualPack } from "./pack-math.mjs";
 
@@ -227,7 +226,7 @@ export function PackProduct({product,run,close,warehouses,categories,Picker,Num,
               <span>{txt("الكراتين تحتوي على "+packed+" فردًا. احسب الكراتين وحدها، وأدخل فقط الأفراد الموجودة خارجها حتى لا تُحسب مرتين.","Les cartons contiennent "+packed+" unités. Saisissez uniquement les unités hors carton pour éviter de les compter deux fois.")}</span>
             </div>:
             <small className="p2-opening-hint">{txt("في رصيد الأفراد، أدخل فقط ما هو خارج الكراتين.","Saisissez uniquement les unités hors carton.")}</small>)}
-          {opening>0&&<label className="p2-opening-date">{t("invoice.accountingDate")}<input type="date" dir="ltr" required value={openingDate||today} onChange={e=>setOpeningDate(e.target.value===localShopDay()?"":e.target.value)}/></label>}
+          {opening>0&&<label className="p2-opening-date">{t("invoice.accountingDate")}<input type="date" dir="ltr" required value={openingDate||today} onChange={e=>setOpeningDate(e.target.value===today?"":e.target.value)}/></label>}
           {opening>0&&<div className="p2-stock-total" aria-live="polite"><span>{txt("إجمالي المخزون","Stock total")}</span>
             <strong><bdi dir="ltr">{packed>0&&+qty>0&&<span>{+boxes} × {+size} + {+qty} = </span>}{decimal(opening)}</bdi> {txt("فرد","unités")}</strong></div>}
         </Frame>}

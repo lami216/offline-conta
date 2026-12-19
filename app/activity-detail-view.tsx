@@ -163,6 +163,7 @@ export default function ActivityDetailView({ row }: { row: ActivityRow }) {
       ["activity.registrationNumber", savedText(source.registrationNumber)],
       ["activity.invoiceFooter", savedText(source.footerNote)],
       ["activity.logoPresent", savedBoolean(source.logoPresent)],
+      ["settings.dayCutoff", savedText(source.dayCutoff)],
       ["العملة", savedText(source.code)],
     ];
     if (row.entityType === "backup" || row.entityType === "import") return [

@@ -335,6 +335,41 @@ test('an explicit legacy correction round-trips without inventing a clock and ne
   assert.throws(()=>assertInvoiceDateSnapshot({...corrected,legacyInvoiceTimestamp:'wrong'}));
 });
 
+test('saved invoice dates survive local midnight, database restart and explicit correction', async t => {
+  const { invoiceEditorDay, invoiceDayFields } = await import('../app/invoice-editor-date.ts');
+  const { filterDocumentsByDate } = await import('../app/history-filters.ts');
+  const reopen = () => { sqlite.closeDatabase(); db = sqlite.initializeDatabase(); };
+  const yesterday = '2026-12-31', today = '2027-01-01', target = '2026-12-28';
+  // Only the test process clock moves. Close and reopen the actual SQLite file.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 31, 23, 59, 59, 875).getTime() });
+  const purchaseId = await ok(purchase()), saleId = await ok(sale());
+  const originals = await Promise.all([document(purchaseId), document(saleId)]);
+  const balances = await economicState();
+  t.mock.timers.tick(250);
+  assert.equal(localShopDay(), today);
+  assert.equal(invoiceEditorDay('', null, today), today);
+  reopen();
+  for (const row of originals) {
+    const saved = await document(row.id);
+    assert.equal(invoiceEditorDay('', saved, today), yesterday);
+    assert.deepEqual(invoiceDayFields('', saved), {});
+    assert.equal(filterDocumentsByDate([saved], today, today, false).length, 0);
+    assert.equal(filterDocumentsByDate([saved], yesterday, yesterday, false).length, 1);
+    await ok({ type: row.kind + '.update', documentId: row.id, dateOnly: true, ...invoiceDayFields(target, saved) });
+  }
+  reopen();
+  for (const row of originals) {
+    const saved = await document(row.id);
+    assert.equal(invoiceEditorDay('', saved, today), target);
+    for (const key of ['occurredAt', 'recordedAt', 'createdAt', 'number', 'lines', 'tenders', 'total'])
+      assert.deepEqual(saved[key], row[key], key);
+    const category = row.kind === 'sale' ? 'sales' : 'purchases';
+    assert.equal((await report(category, yesterday)).rows.length, 0);
+    assert.equal((await report(category, target)).rows.length, 1);
+  }
+  assert.deepEqual(await economicState(), balances);
+});
+
 test('invoice tables, editor and report filters agree around midnight even when the display zone changes',async()=>{
   const {invoiceHistoryDisplayDay,formatInvoiceDateTime,formatInvoiceReportDay}=await import('../app/invoice-date-display.ts');
   const previous=process.env.TZ;

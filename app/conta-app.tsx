@@ -1031,8 +1031,8 @@ function Pos({
     accounted = lines.map(l=>normalizeLine(data.products.find(p=>p.id===l.productId),l,"piecePrice")), total=invoiceDraftInvoiceTotal(accounted,"piecePrice"), state=split(total,tenders,invoiceAccounts(data,editingDocument)), payment=state.needsParty?"note":tenders[0].method, resetTenders=()=>setTenders([{method:"",amount:null}]), incomplete=!!state.reason||(state.needsParty&&!partyId),
     currentCustomer=partyId?data.parties.find(p=>p.id===partyId&&supportsPartyRole(p,"customer")):null,
     customerOptions=[...(editingDocument&&currentCustomer?.isArchived?[{value:currentCustomer.id,label:`${partyChoiceLabel(currentCustomer)} (${tr("مؤرشف")})`,search:currentCustomer.phone}]:[]),...data.parties.filter(p=>p.isArchived!==true&&supportsPartyRole(p,"customer")).map(p=>({value:p.id,label:partyChoiceLabel(p),search:p.phone}))];
-  const baseline = useMemo(() => editingDocument ? JSON.stringify(saleEditorValues(editingDocument, data)) : "", [editingDocument, data]);
-  const contentChanged = () => JSON.stringify({ lines, tenders, partyId, priceMode }) !== baseline;
+  const contentChanged = () => !editingDocument ||
+    JSON.stringify({ lines, tenders, partyId, priceMode }) !== JSON.stringify(saleEditorValues(editingDocument, data));
   const dates = invoiceDayFields(invoiceDay, editingDocument);
   const dateOnly = Boolean(editingDocument && dates.businessDate && !contentChanged());
   const dirty = () => editingDocumentId ? Boolean(dates.businessDate) || contentChanged() : lines.length > 0 || partyId !== "" || (tenders.length>1 || tenders[0].method!=="") || invoiceDay !== "" || priceMode !== initialSaleUiState.priceMode;
@@ -1226,8 +1226,8 @@ function Purchases({ data, run, openDoc, editRequest, clearEditRequest, requestP
   const details = lines.flatMap(line => { const product = data.products.find(p => p.id === line.productId); return product ? [{ line, product }] : []; });
   const accounted = lines.map(l=>normalizeLine(data.products.find(p=>p.id===l.productId),l,"unitPrice")), total=invoiceDraftInvoiceTotal(accounted,"unitPrice"), state=split(total,tenders,invoiceAccounts(data,editingDocument)), payment=state.needsParty?"note":tenders[0].method, resetTenders=()=>setTenders([{method:"",amount:null}]), incomplete=!!state.reason||(state.needsParty&&!partyId);
   const currentSupplier=partyId?data.parties.find(p=>p.id===partyId&&supportsPartyRole(p,"supplier")):null,supplierOptions=[...(editingDocument&&currentSupplier?.isArchived?[{value:currentSupplier.id,label:`${partyChoiceLabel(currentSupplier)} (${tr("مؤرشف")})`,search:currentSupplier.phone}]:[]),...data.parties.filter(p=>p.isArchived!==true&&supportsPartyRole(p,"supplier")).map(p=>({value:p.id,label:partyChoiceLabel(p),search:p.phone}))];
-  const baseline = useMemo(() => editingDocument ? JSON.stringify(purchaseEditorValues(editingDocument, data)) : "", [editingDocument, data]);
-  const contentChanged = () => JSON.stringify({ lines, tenders, partyId, warehouseId }) !== baseline;
+  const contentChanged = () => !editingDocument ||
+    JSON.stringify({ lines, tenders, partyId, warehouseId }) !== JSON.stringify(purchaseEditorValues(editingDocument, data));
   const dates = invoiceDayFields(invoiceDay, editingDocument);
   const dateOnly = Boolean(editingDocument && dates.businessDate && !contentChanged());
   const dirty = () => editingDocumentId ? Boolean(dates.businessDate) || contentChanged() : lines.length > 0 || partyId !== "" || warehouseId !== defaultPurchaseWarehouseId || (tenders.length>1 || tenders[0].method!=="") || invoiceDay !== "";

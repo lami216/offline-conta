@@ -30,13 +30,26 @@ beforeEach(async () => {
 });
 const rows = name => db.collection(name).find().sort({ id: 1 }).toArray();
 const document = id => db.collection('documents').findOne({ id });
-const command = body => db.transaction(session => execute(db, session, body));
+const command = body => body.businessDate !== undefined && body.type.endsWith('.post')
+  ? ok(body) : db.transaction(session => execute(db, session, body));
 const purchase = (extra = {}) => ({ type: 'purchase.post', warehouseId: 'w', paymentMethod: 'cash', lines: [{ productId: 'p', quantity: 10, unitPrice: 10 }], ...extra });
 const sale = (extra = {}) => ({ type: 'sale.post', warehouseId: 'w', paymentMethod: 'cash', lines: [{ productId: 'p', quantity: 2, piecePrice: 20 }], ...extra });
 const snapshot = () => Promise.all(['documents', 'paymentAccounts', 'financialMovements', 'auditEvents', 'commandReceipts', 'products', 'stockMovements', 'parties', 'counters'].map(rows));
 const report = (type, from, to = from, extra = {}) => reports.buildReport(db, { ...reports.parseReportFilters(new URL(`${origin}/api/reports?type=${type}&from=${from}&to=${to}&unpaged=true`)), ...extra });
 const post = async (body, key = randomUUID(), user) => {
-  const response = await POST(new Request(origin + '/api/command', { method: 'POST', headers: { Origin: origin, Host: '127.0.0.1:3287', 'Content-Type': 'application/json', Cookie: 'conta_session=' + auth.createSession(user ? { principalType: 'user', userId: user } : { principalType: 'owner' }), 'Idempotency-Key': key }, body: JSON.stringify(body) }));
+  const request = new Request(origin + '/api/command', { method: 'POST', headers: { Origin: origin, Host: '127.0.0.1:3287', 'Content-Type': 'application/json', Cookie: 'conta_session=' + auth.createSession(user ? { principalType: 'user', userId: user } : { principalType: 'owner' }), 'Idempotency-Key': key }, body: JSON.stringify(body) });
+  // Mirror the two independent HTTP requests made when the operator approves a day.
+  if (body.businessDate !== undefined && (body.type.endsWith('.post') || body.expectedRevision !== undefined) && /^(sale|purchase)\.(post|update)$/.test(body.type)) {
+    const prepare = request.clone();
+    prepare.headers.set("X-Invoice-Date-Review","prepare");
+    const preview = await POST(prepare);
+    const reviewBody = await preview.json();
+    if (!preview.ok || reviewBody.id) return { status:preview.status, body:reviewBody };
+    assert.equal(reviewBody.day,body.businessDate);
+    assert.ok(reviewBody.ticket);
+    request.headers.set("X-Invoice-Date-Review",reviewBody.ticket);
+  }
+  const response = await POST(request);
   return { status: response.status, body: await response.json() };
 };
 const ok = async (body, key) => { const result = await post(body, key); assert.equal(result.status, 200, JSON.stringify(result)); return result.body.id; };
@@ -333,6 +346,67 @@ test('an explicit legacy correction round-trips without inventing a clock and ne
   await db.transaction(session=>backup.restoreNativeBackup(db,saved,session));
   assert.deepEqual(await document(id),corrected);
   assert.throws(()=>assertInvoiceDateSnapshot({...corrected,legacyInvoiceTimestamp:'wrong'}));
+});
+
+test('ordinary requests and stale approvals cannot assign an invoice date or replace recording clocks', async t => {
+  const time = new Date(2026, 11, 17, 23, 59, 50);
+  t.mock.timers.enable({apis:['Date'], now:time.getTime()});
+  const owner = auth.createSession({principalType:'owner'});
+  const send = (body, key = randomUUID(), approval, cookie = owner) => POST(new Request(origin + '/api/command', {
+    method:'POST', headers: {Origin:origin, Host:'127.0.0.1:3287', Cookie:'conta_session='+cookie,
+      'Content-Type':'application/json','Idempotency-Key':key,...(approval?{'X-Invoice-Date-Review':approval}:{})},
+    body:JSON.stringify(body)
+  }));
+  const day = '2026-12-14';
+  await db.collection('users').insertOne({id:'other',username:'other',usernameNormalized:'other',name:'Other operator',
+    isActive:true,permissions:['pos.edit','pos.view','purchases.edit','purchases.view']});
+  for (const make of [purchase,sale]) {
+    const draft = make({businessDate:day, confirmedOn:localShopDay()});
+    const start = await snapshot();
+    assert.equal((await send(draft)).status,409);
+    await assert.rejects(db.transaction(session=>execute(db,session,draft)),{status:409});
+    assert.deepEqual(await snapshot(),start);
+    const id = await ok(make()), original = await document(id);
+    const normal = {...make(), type:original.kind+'.update',documentId:id,
+      occurredAt:day,recordedAt:day,createdAt:day,invoiceDateVersion:1,legacyInvoiceTimestamp:day};
+    assert.equal((await send(normal)).status,200);
+    const current = await document(id);
+    for (const field of ['occurredAt','recordedAt','createdAt','businessDate','invoiceDateVersion','legacyInvoiceTimestamp']) {
+      assert.equal(current[field],original[field],field);
+    }
+    const change = dateOnly(original.kind,id,day,current.revision), key = randomUUID(), before = await snapshot();
+    assert.equal((await send(change)).status,409);
+    assert.equal((await send({...normal,businessDate:day,expectedRevision:current.revision})).status,409);
+    assert.equal((await send({...change,expectedRevision:undefined},key,'prepare')).status,409);
+    const {ticket,previous,today} = await (await send(change,key,'prepare')).json();
+    assert.ok(ticket);
+    assert.equal(previous,original.businessDate);
+    assert.equal(today,localShopDay());
+    assert.equal((await send({...change,businessDate:'2026-12-13'},key,ticket)).status,409);
+    assert.equal((await send(change,randomUUID(),ticket)).status,409);
+    assert.equal((await send(change,key,ticket,auth.createSession({principalType:'user',userId:'other'}))).status,409);
+    assert.deepEqual(await snapshot(),before);
+    if (make === purchase) {
+      t.mock.timers.tick(12_000);
+      assert.equal((await send(change,key,ticket)).status,409);
+      assert.deepEqual(await snapshot(),before);
+    } else {
+      assert.equal((await send(normal)).status,200);
+      const newer = await snapshot();
+      assert.equal((await send(change,key,ticket)).status,409);
+      assert.deepEqual(await snapshot(),newer);
+    }
+    const latest = await document(id);
+    const accepted = dateOnly(original.kind,id,day,latest.revision), freshKey = randomUUID();
+    const approval = await (await send(accepted,freshKey,'prepare')).json();
+    assert.equal((await send(accepted,freshKey,approval.ticket)).status,200);
+    const saved = await document(id), reviewed = await snapshot();
+    assert.equal(saved.businessDate,day);
+    for (const field of ['occurredAt','recordedAt','createdAt']) assert.equal(saved[field],original[field]);
+    assert.equal((await send(accepted,freshKey,approval.ticket)).status,200);
+    assert.equal((await send(accepted,randomUUID(),approval.ticket)).status,409);
+    assert.deepEqual(await snapshot(),reviewed);
+  }
 });
 
 test('draft opened on 14th and posted on 17th records only the 17th, even with stale fields', async t => {

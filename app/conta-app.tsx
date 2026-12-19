@@ -2,7 +2,7 @@
 import {reportCostUnknown,reportHasUnknownCost,reportCostExportValue} from "./report-cost-status";
 import { invoiceEffectiveDay, validInvoiceDay } from "../lib/invoice-dates";
 import { useCurrentShopDay } from "./use-current-shop-day";
-import { invoiceDayChoice, invoiceDayFields, invoiceEditorDay, newInvoiceDayFields } from "./invoice-editor-date";
+import { invoiceDayChoice, invoiceDayFields, invoiceEditorDay, newInvoiceDayFields, editorIsCurrent, sendAccountingCommand, type EditorVersion, type ReviewInvoiceDay } from "./invoice-editor-date";
 import { formatAccountingDateTime, invoiceTableDate, formatInvoiceDateTime, formatInvoiceReportDay, formatOperationDateTime, formatOperationDay, invoiceDateSortValue, invoiceHistoryDisplayDay } from "./invoice-date-display";
 import { operationDateSortKey } from "../lib/operation-dates";
 import { movementStatement, statementNote } from "../lib/movement-statement";
@@ -137,6 +137,7 @@ type RunCommand = (
   body: Record<string, unknown>,
   message: string,
   afterSuccess?: () => void,
+  reviewDate?: ReviewInvoiceDay,
 ) => Promise<string & { disposition?: "deleted" | "archived" }>;
 type AdjustmentPrefill = { productId: string; warehouseId: string };
 type ActiveEditorGuard = { isEditing: () => boolean; isDirty: () => boolean; discard: () => void };
@@ -429,10 +430,10 @@ function ContaAppContent() {
     }
     void reload({blocking:true});
   };
-  async function run(body: Record<string, unknown>, message: string, afterSuccess?: () => void) {
+  async function run(body: Record<string, unknown>, message: string, afterSuccess?: () => void, reviewDate?: ReviewInvoiceDay) {
     const fingerprint=JSON.stringify(body), existing=inFlightCommands.current.get(fingerprint);
     if(existing)return existing as ReturnType<RunCommand>;
-    const operation=(async()=>{setError("");const r=await fetch("/api/command",{method:"POST",headers:{"content-type":"application/json","Idempotency-Key":crypto.randomUUID()},body:JSON.stringify(body)}),j=await r.json();if(!r.ok){redirectExpiredSession(r);const apiMessage=String(j.error??"تعذر تنفيذ العملية");if(!["OPENING_CORRECTION_BLOCKED","OPENING_STOCK_BLOCKED","OPENING_INITIAL_HAS_CORRECTION"].includes(j.code))setError(translateApiError(locale,apiMessage));throw Object.assign(new Error(apiMessage),{payload:j,status:r.status})}await finishSuccessfulCommand(afterSuccess,()=>reload({blocking:false}));setNotice(message);return j.disposition?j:j.id as string})();
+    const operation=(async()=>{setError("");const r=await sendAccountingCommand(fingerprint,reviewDate);if(!r)return "";const j=await r.json();if(!r.ok){redirectExpiredSession(r);const apiMessage=String(j.error??"تعذر تنفيذ العملية");if(!["OPENING_CORRECTION_BLOCKED","OPENING_STOCK_BLOCKED","OPENING_INITIAL_HAS_CORRECTION"].includes(j.code))setError(translateApiError(locale,apiMessage));throw Object.assign(new Error(apiMessage),{payload:j,status:r.status})}await finishSuccessfulCommand(afterSuccess,()=>reload({blocking:false}));setNotice(message);return j.disposition?j:j.id as string})();
     inFlightCommands.current.set(fingerprint,operation);
     setSavingCommands(inFlightCommands.current.size);
     try{return await operation as Awaited<ReturnType<RunCommand>>}finally{inFlightCommands.current.delete(fingerprint);setSavingCommands(inFlightCommands.current.size)}
@@ -1007,12 +1008,13 @@ function Pos({
     [lines, setLines] = useSessionDraft<DraftLine[]>("sale-lines", []),
     [tenders,setTenders] = useSessionDraft<TenderDraft[]>("sale-parts", [{method:"",amount:null}]),
     [partyId, setPartyId] = useSessionDraft("sale-party", ""),
-    [invoiceDay, setInvoiceDay] = useSessionDraft("sale-business-date", ""),
+    [invoiceDay, setInvoiceDay] = useState(""),
     [quick, setQuick] = useState(false),
     [selectedLine, setSelectedLine] = useState<string | null>(null),
     [stockNotice, setStockNotice] = useState(""),
-    [priceMode, setPriceMode] = useState<PriceMode>(initialSaleUiState.priceMode),
+    [priceMode, setPriceMode] = useSessionDraft<PriceMode>("sale-draft-price-mode", initialSaleUiState.priceMode),
     [scannerEnabled, setScannerEnabled] = useState(initialSaleUiState.scannerEnabled),
+    [editorVersion,setEditorVersion] = useSessionDraft<EditorVersion | null>("sale-editing-version",null),
     [editingDocumentId, setEditingDocumentId] = useSessionDraft<string | null>("sale-editing-document", null),
     [printAfterSave, setPrintAfterSave] = useState(false),
     quickButton = useRef<HTMLButtonElement>(null);
@@ -1038,14 +1040,14 @@ function Pos({
   const dates = invoiceDayFields(invoiceDay, editingDocument);
   const dateOnly = Boolean(editingDocument && dates.businessDate && !contentChanged());
   const dirty = () => editingDocumentId ? Boolean(dates.businessDate) || contentChanged() : lines.length > 0 || partyId !== "" || (tenders.length>1 || tenders[0].method!=="") || invoiceDay !== "" || priceMode !== initialSaleUiState.priceMode;
-  const resetEditor = () => { clearPersistedSaleDraft(sessionStorage); sessionStorage.removeItem("conta:sale-editing-document"); setEditingDocumentId(null); setLines([]); setPartyId(""); resetTenders(); setInvoiceDay(""); setPriceMode(initialSaleUiState.priceMode); setSelectedLine(null); setQuery(""); };
+  const resetEditor = () => { clearPersistedSaleDraft(sessionStorage); sessionStorage.removeItem("conta:sale-editing-document"); setEditingDocumentId(null); setEditorVersion(null); setLines([]); setPartyId(""); resetTenders(); setInvoiceDay(""); setPriceMode(initialSaleUiState.priceMode); setSelectedLine(null); setQuery(""); };
   useEffect(() => { registerEditorGuard({ isEditing: () => Boolean(editingDocumentId) || dirty(), isDirty: dirty, discard: resetEditor }); return () => registerEditorGuard(null); });
   const loadDocument = async (document: DocumentRecord) => {
     if (!canEditSale || document.legacyKey || document.status !== "posted") { openDoc(document.id); return; }
     if (!await prepareEditorReplacement()) return;
     const loaded = saleEditorValues(document, data);
     setInvoiceDay(""); setLines(loaded.lines); setTenders(loaded.tenders); setPartyId(loaded.partyId);
-    setPriceMode(loaded.priceMode); setEditingDocumentId(document.id); setSelectedLine(null); setQuery("");
+    setPriceMode(loaded.priceMode); setEditingDocumentId(document.id); setEditorVersion({id:document.id,revision:Number(document.revision??0)}); setSelectedLine(null); setQuery("");
     clearEditRequest();
   };
   // A new parent request is the event; loading explicitly replaces every editor field.
@@ -1070,11 +1072,16 @@ function Pos({
 
   async function submit() {
     if (submittingRef.current || (editingDocumentId ? !canEditSale : !canCreateSale)) return;
+    if (!editorIsCurrent(editingDocumentId,editorVersion,editingDocument)) {
+      showTransientNotice(translateApiError(locale,"تغيّرت الفاتورة منذ فتحها. أعد فتحها قبل التعديل."));
+      return;
+    }
+    const reviewDate = invoiceReview(dates,editingDocument,confirmAction,locale);
     if (dateOnly && editingDocument && dates.businessDate) {
       submittingRef.current = true;
       try {
-        if (!await prepareInvoiceDates(dates, editingDocument, confirmAction, locale)) return;
-        const id = await run({ type: "sale.update", documentId: editingDocument.id, dateOnly: true, ...dates }, tr("تم حفظ تعديلات فاتورة البيع"));
+        const id = await run({ type: "sale.update", documentId: editingDocument.id, dateOnly: true, ...dates }, tr("تم حفظ تعديلات فاتورة البيع"), undefined, reviewDate);
+        if (!id) return;
         resetEditor();
         if (printAfterSave) requestPrint(id);
       } finally { submittingRef.current = false; }
@@ -1091,8 +1098,8 @@ function Pos({
     }
     if (validation.warnings.length && !await confirmAction({title:tr("تنبيه البيع بأقل من التكلفة"),message:belowCostConfirmation(locale, validation.warnings),tone:"warning"})) return;
     if (payment === "note" ? !partyId : !payment) { (payment === "note" ? customerRef.current : paymentRef.current)?.focus(); return; }
-    const approvedDates = await prepareInvoiceDates(dates, editingDocument, confirmAction, locale);
-    if (!approvedDates || submittingRef.current) return;
+    if (submittingRef.current) return;
+    const approvedDates = editingDocumentId ? {...dates, expectedRevision:editorVersion?.revision} : dates;
     submittingRef.current = true;
     const resetSuccessfulDraft = () => {
       clearPersistedSaleDraft(sessionStorage);
@@ -1117,8 +1124,9 @@ function Pos({
         })),
       },
       wasEditing ? tr("تم حفظ تعديلات فاتورة البيع") : tr("تم اعتماد فاتورة البيع"),
-      wasEditing ? undefined : resetSuccessfulDraft,
+      wasEditing ? undefined : resetSuccessfulDraft, reviewDate,
     );
+    if (!id) return;
     resetEditor();
     if (printAfterSave) requestPrint(id); } finally { submittingRef.current = false; }
   }
@@ -1146,15 +1154,28 @@ function PaymentAccountSelect({accounts,value,onChange,placeholder=tr("اختر 
   return <select ref={selectRef} {...props} className={`payment-account-select ${className}`.trim()} value={value??""} required={required} disabled={disabled} onChange={event=>onChange(event.target.value)}><option value="">{placeholder}</option>{options.map(account=><option key={account.id} value={account.id}>{account.name}{account.isArchived?` (${tr("مؤرشف")})`:""}</option>)}</select>
 }
 
-async function prepareInvoiceDates(dates: ReturnType<typeof invoiceDayFields>, editing: DocumentRecord | null, confirmAction: ReturnType<typeof useAppConfirm>, locale: Locale) {
+function invoiceReview(dates: ReturnType<typeof invoiceDayFields>, editing: DocumentRecord | null, confirmAction: ReturnType<typeof useAppConfirm>, locale: Locale): ReviewInvoiceDay | undefined {
+  if (!dates.businessDate) return undefined;
   const label = (value: string) => validInvoiceDay(value) ? formatInvoiceDayLabel(locale, value) : value;
-  if (!editing) return newInvoiceDayFields(dates.businessDate, (day, today) => confirmAction({
-    tone: "warning", title: tr("invoice.accountingDate"), message: tr("changes.confirmDate", { day: label(day), today: label(today) })
-  }));
-  if (!dates.businessDate) return dates;
-  const message = tr("changes.correctDate", { previous: label(invoiceEffectiveDay(editing)), day: label(dates.businessDate) });
-  const accepted = await confirmAction({ tone: "warning", title: tr("invoice.accountingDate"), message, confirmLabel: tr("حفظ التعديلات") });
-  return accepted ? dates : null;
+  return async ({day, previous, today}) => {
+    if (day !== dates.businessDate || previous !== (editing ? invoiceEffectiveDay(editing) : null)) {
+      showTransientNotice(translateApiError(locale,"تغيّرت الفاتورة منذ فتحها. أعد فتحها قبل التعديل."));
+      return false;
+    }
+    if (!editing) {
+      const confirmed = await newInvoiceDayFields(day, (selected,current) => confirmAction({
+        tone:"warning", focusCancel:true, title:tr("invoice.accountingDate"),
+        message:tr("changes.confirmDate",{day:label(selected),today:label(current)})
+      }));
+      if (!confirmed) return false;
+    } else {
+      const message = tr("changes.correctDate",{previous:label(invoiceEffectiveDay(editing)),day:label(day)});
+      if (!await confirmAction({tone:"warning",focusCancel:true,title:tr("invoice.accountingDate"),message,confirmLabel:tr("حفظ التعديلات")})) return false;
+    }
+    if (localBusinessDay() === today) return true;
+    showTransientNotice(translateApiError(locale,"تغيّر اليوم قبل الحفظ. راجع تاريخ الفاتورة وأعد المحاولة."));
+    return false;
+  };
 }
 
 function InvoiceAccountingDate({ day, onChange, document }: { day: string; onChange: (day: string) => void; document: DocumentRecord | null }) {
@@ -1198,12 +1219,13 @@ function Purchases({ data, run, openDoc, editRequest, clearEditRequest, requestP
   const [warehouseDraft, setWarehouseId] = useSessionDraft("purchase-warehouse", "");
   const [lines, setLines] = useSessionDraft<DraftLine[]>("purchase-lines", []);
   const [tenders,setTenders] = useSessionDraft<TenderDraft[]>("purchase-parts", [{method:"",amount:null}]);
-  const [invoiceDay, setInvoiceDay] = useSessionDraft("purchase-business-date", "");
+  const [invoiceDay, setInvoiceDay] = useState("");
   const [query, setQuery] = useState("");
   const [addingWh, setAddingWh] = useState(false);
   const [quickSupplier, setQuickSupplier] = useState(false);
   const [purchaseScannerEnabled, setPurchaseScannerEnabled] = useState(false);
   const [selectedLine, setSelectedLine] = useState<string | null>(null);
+  const [editorVersion,setEditorVersion] = useSessionDraft<EditorVersion | null>("purchase-editing-version",null);
   const [editingDocumentId, setEditingDocumentId] = useSessionDraft<string | null>("purchase-editing-document", null), [printAfterSave, setPrintAfterSave] = useState(false);
   const quickSupplierButton = useRef<HTMLButtonElement>(null), productSearchRef = useRef<HTMLInputElement>(null), paymentRef = useRef<HTMLSelectElement>(null), supplierRef = useRef<HTMLButtonElement>(null), warehouseRef = useRef<HTMLButtonElement>(null), submittingRef = useRef(false), editingDocument = editingDocumentId ? data.documents.find(document => document.id === editingDocumentId) ?? null : null;
   const defaultPurchaseWarehouseId=soleWarehouseId(data.warehouses), warehouseId=warehouseSelectionId(data.warehouses,warehouseDraft,Boolean(editingDocumentId));
@@ -1215,14 +1237,14 @@ function Purchases({ data, run, openDoc, editRequest, clearEditRequest, requestP
   const dates = invoiceDayFields(invoiceDay, editingDocument);
   const dateOnly = Boolean(editingDocument && dates.businessDate && !contentChanged());
   const dirty = () => editingDocumentId ? Boolean(dates.businessDate) || contentChanged() : lines.length > 0 || partyId !== "" || warehouseId !== defaultPurchaseWarehouseId || (tenders.length>1 || tenders[0].method!=="") || invoiceDay !== "";
-  const resetEditor = () => { for(const key of ["purchase-lines","purchase-party","purchase-warehouse","purchase-payment","purchase-parts","purchase-business-date","purchase-editing-document"])sessionStorage.removeItem(`conta:${key}`); setEditingDocumentId(null); setLines([]); setPartyId(""); setWarehouseId(""); resetTenders(); setInvoiceDay(""); setSelectedLine(null); setQuery(""); };
+  const resetEditor = () => { for(const key of ["purchase-lines","purchase-party","purchase-warehouse","purchase-payment","purchase-parts","purchase-business-date","purchase-editing-document"])sessionStorage.removeItem(`conta:${key}`); setEditingDocumentId(null); setEditorVersion(null); setLines([]); setPartyId(""); setWarehouseId(""); resetTenders(); setInvoiceDay(""); setSelectedLine(null); setQuery(""); };
   useEffect(() => { registerEditorGuard({ isEditing: () => Boolean(editingDocumentId) || dirty(), isDirty: dirty, discard: resetEditor }); return () => registerEditorGuard(null); });
   const loadDocument = async (document: DocumentRecord) => {
     if (!canEditPurchase || document.legacyKey || document.status !== "posted") { openDoc(document.id); return; }
     if (!await prepareEditorReplacement()) return;
     const loaded = purchaseEditorValues(document, data);
     setInvoiceDay(""); setLines(loaded.lines); setTenders(loaded.tenders); setPartyId(loaded.partyId);
-    setWarehouseId(loaded.warehouseId); setEditingDocumentId(document.id); setSelectedLine(null); setQuery("");
+    setWarehouseId(loaded.warehouseId); setEditingDocumentId(document.id); setEditorVersion({id:document.id,revision:Number(document.revision??0)}); setSelectedLine(null); setQuery("");
     clearEditRequest();
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps, react-hooks/set-state-in-effect
@@ -1239,11 +1261,16 @@ function Purchases({ data, run, openDoc, editRequest, clearEditRequest, requestP
   const newInvoice = async () => { if (!dirty() || await confirmAction({message:tr("لديك تغييرات غير محفوظة. هل تريد بدء فاتورة جديدة؟")})) { resetEditor(); requestAnimationFrame(()=>productSearchRef.current?.focus()); } };
   async function submit() {
     if (submittingRef.current || (editingDocumentId ? !canEditPurchase : !canCreatePurchase)) return;
+    if (!editorIsCurrent(editingDocumentId,editorVersion,editingDocument)) {
+      showTransientNotice(translateApiError(locale,"تغيّرت الفاتورة منذ فتحها. أعد فتحها قبل التعديل."));
+      return;
+    }
+    const reviewDate = invoiceReview(dates,editingDocument,confirmAction,locale);
     if (dateOnly && editingDocument && dates.businessDate) {
       submittingRef.current = true;
       try {
-        if (!await prepareInvoiceDates(dates, editingDocument, confirmAction, locale)) return;
-        const id = await run({ type: "purchase.update", documentId: editingDocument.id, dateOnly: true, ...dates }, tr("تم حفظ تعديلات فاتورة الشراء"));
+        const id = await run({ type: "purchase.update", documentId: editingDocument.id, dateOnly: true, ...dates }, tr("تم حفظ تعديلات فاتورة الشراء"), undefined, reviewDate);
+        if (!id) return;
         resetEditor();
         if (printAfterSave) requestPrint(id);
       } finally { submittingRef.current = false; }
@@ -1254,12 +1281,13 @@ function Purchases({ data, run, openDoc, editRequest, clearEditRequest, requestP
     if (!warehouseId) { warehouseRef.current?.focus(); return; }
     if (!lines.length) { productSearchRef.current?.focus(); return; }
     if (payment !== "note" && !payment) { paymentRef.current?.focus(); return; }
-    const approvedDates = await prepareInvoiceDates(dates, editingDocument, confirmAction, locale);
-    if (!approvedDates || submittingRef.current) return;
+    if (submittingRef.current) return;
+    const approvedDates = editingDocumentId ? {...dates, expectedRevision:editorVersion?.revision} : dates;
     submittingRef.current = true;
     try {
     const wasEditing = Boolean(editingDocumentId);
-    const id = await run({ type: wasEditing ? "purchase.update" : "purchase.post", ...approvedDates, documentId: editingDocumentId, partyId, warehouseId, paymentMethod: payment, tenders:state.allocations,lines: accounted.map((line,i) => ({entry:lockPack(data.products.find(p=>p.id===lines[i].productId),lines[i],"unitPrice"),productId: line.productId, quantity: val(line.quantity), unitPrice: val(line.unitPrice), ...invoiceDraftAmountPayload(line,"unitPrice") })) }, wasEditing ? tr("تم حفظ تعديلات فاتورة الشراء") : tr("تم اعتماد فاتورة الشراء"));
+    const id = await run({ type: wasEditing ? "purchase.update" : "purchase.post", ...approvedDates, documentId: editingDocumentId, partyId, warehouseId, paymentMethod: payment, tenders:state.allocations,lines: accounted.map((line,i) => ({entry:lockPack(data.products.find(p=>p.id===lines[i].productId),lines[i],"unitPrice"),productId: line.productId, quantity: val(line.quantity), unitPrice: val(line.unitPrice), ...invoiceDraftAmountPayload(line,"unitPrice") })) }, wasEditing ? tr("تم حفظ تعديلات فاتورة الشراء") : tr("تم اعتماد فاتورة الشراء"), undefined, reviewDate);
+    if (!id) return;
     resetEditor();
     if (printAfterSave) requestPrint(id);
     } finally { submittingRef.current = false; }

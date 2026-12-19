@@ -54,7 +54,18 @@ function request(path, staff, body, key = randomUUID()) {
   });
 }
 async function save(body, key) {
-  const response = await command(request('/api/command', true, body, key));
+  const operation = request('/api/command', true, body, key);
+  if (body.businessDate) {
+    const preview = operation.clone();
+    preview.headers.set('X-Invoice-Date-Review','prepare');
+    const response = await command(preview);
+    const review = await response.json();
+    assert.equal(response.status, 200,JSON.stringify(review));
+    if (review.id) return review.id;
+    assert.equal(review.day,body.businessDate);
+    operation.headers.set('X-Invoice-Date-Review',review.ticket);
+  }
+  const response = await command(operation);
   const result = await response.json();
   assert.equal(response.status, 200, JSON.stringify(result));
   return result.id;

@@ -48,6 +48,8 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   let layouts;
   await evaluate('window.__smokeNotesReadMode=false;window.__smokeSetLocale("ar")');
   for (const kind of ["purchase", "sale"]) {
+    // Simulate a draft left by an earlier version with a different day selected.
+    await evaluate(`sessionStorage.setItem("conta:${kind}-business-date",JSON.stringify("2021-01-01"))`);
     const workspace = kind === "sale" ? ".pos-workspace" : ".purchase-workspace";
     assert.equal(await evaluate(`window.__smokeSetView(${JSON.stringify(kind)})`), true);
     await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(workspace)}))`), kind);
@@ -60,6 +62,7 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     await fill(row + " td:nth-child(2) input", kind === "purchase" ? 2 : 1);
     await fill(row + " td:nth-child(3) input", kind === "purchase" ? 10 : 25);
     assert(await evaluate(`Boolean(document.querySelector(${JSON.stringify(workspace + " .workspace-checkout .invoice-accounting-date")}))`), "Accounting date belongs with payment controls");
+    assert.equal(await evaluate(`document.querySelector(${JSON.stringify(workspace+" .invoice-accounting-date input")}).value`),localShopDay());
     await fill(workspace + " .invoice-accounting-date input", dates[kind]);
     await fill(workspace + " .workspace-checkout .payment-account-select", "note");
     assert(await evaluate(`Boolean(document.querySelector(${JSON.stringify(workspace + " .p2-party[data-required=true]") }))`), "Debt requires a party");
@@ -98,6 +101,13 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     await until(() => evaluate('Boolean(document.querySelector(".app-confirm-actions button.warn"))'), kind + " date correction confirmation");
     const warning = await evaluate('document.querySelector(".app-confirm-dialog p").innerText');
     verifyChange(warning, printedDay(dates[kind]), printedDay(corrected[kind]), "Confirmation");
+    await until(() => evaluate('document.activeElement === document.querySelector(".app-confirm-actions button.soft")'), "a stray Enter safely cancels");
+    await click(".app-confirm-actions button.soft");
+    await until(() => evaluate('!document.querySelector(".app-confirm-dialog") && !window.__payrollBusy'), "cancel date review");
+    assert.equal(await dateValue(), corrected[kind]);
+    assert.deepEqual(await database.collection("documents").findOne({id:original.id}),original, "Cancel preserves the original invoice");
+    await click(workspace + " .checkout-footer button.primary.wide");
+    await until(() => evaluate('Boolean(document.querySelector(".app-confirm-actions button.warn"))'), "confirm explicitly after cancellation");
     await screenshot("invoice-date-correction-" + kind + "-ar", 1280);
     await click(".app-confirm-actions button.warn");
     await waitNewDraft();

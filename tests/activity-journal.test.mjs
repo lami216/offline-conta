@@ -26,7 +26,18 @@ after(async () => {
   if(directory){const target=resolve(directory);assert(target.startsWith(resolve(tmpdir())+sep)&&target.split(sep).at(-1).startsWith('alkarna-activity-'));await rm(target,{recursive:true,force:true});}
 });
 const cookie=user=>'conta_session='+auth.createSession(user?{principalType:'user',userId:user}:{principalType:'owner'});
-async function post(body,{key=randomUUID(),user}={}){const response=await command(new Request(origin+'/api/command',{method:'POST',headers:{Host:'127.0.0.1:3416',Origin:origin,'Content-Type':'application/json',Cookie:cookie(user),'Idempotency-Key':key},body:JSON.stringify(body)}));return {status:response.status,body:await response.json()};}
+async function post(body,{key=randomUUID(),user}={}){
+  const request=new Request(origin+'/api/command',{method:'POST',headers:{Host:'127.0.0.1:3416',Origin:origin,'Content-Type':'application/json',Cookie:cookie(user),'Idempotency-Key':key},body:JSON.stringify(body)});
+  if (body.businessDate && ['sale.post','purchase.post'].includes(body.type)){
+    const preview=request.clone();
+    preview.headers.set('X-Invoice-Date-Review','prepare');
+    const result=await command(preview);
+    assert.equal(result.status,200);
+    request.headers.set('X-Invoice-Date-Review',(await result.json()).ticket);
+  }
+  const response=await command(request);
+  return {status:response.status,body:await response.json()};
+}
 async function ok(body,options){const result=await post(body,options);assert.equal(result.status,200,JSON.stringify(result));return result.body.id;}
 async function read(params={},user){const response=await activityGET(new Request(origin+'/api/activity?'+new URLSearchParams(params),{headers:{Cookie:cookie(user)}}));return {status:response.status,body:await response.json()};}
 const journal=()=>db.collection('auditEvents').find({action:'activity.operation',activityVersion:1}).sort({sequence:1}).toArray();

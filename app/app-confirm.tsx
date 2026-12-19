@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { createPortal } from "react-dom";
 import { useI18n } from "./i18n/provider";
 
-export type AppConfirmOptions={title?:string;message:string;confirmLabel?:string;cancelLabel?:string;tone?:"normal"|"warning"|"danger"};
+export type AppConfirmOptions={title?:string;message:string;confirmLabel?:string;cancelLabel?:string;focusCancel?:boolean;tone?:"normal"|"warning"|"danger"};
 type Request={options:AppConfirmOptions;resolve:(accepted:boolean)=>void;opener:HTMLElement|null};
 const Context=createContext<((options:AppConfirmOptions)=>Promise<boolean>)|null>(null);
 
@@ -17,7 +17,7 @@ export function ConfirmationProvider({children}:{children:ReactNode}){
     const focused=document.activeElement instanceof HTMLElement?document.activeElement:null;
     return new Promise<boolean>(resolve=>{const next={options,resolve,opener:focused};requestRef.current=next;setRequest(next)});
   },[]);
-  useEffect(()=>{if(request)requestAnimationFrame(()=>{(request.options.tone==="danger"?cancelRef.current:confirmRef.current)?.focus()})},[request]);
+  useEffect(()=>{if(request)requestAnimationFrame(()=>{(request.options.focusCancel||request.options.tone==="danger"?cancelRef.current:confirmRef.current)?.focus()})},[request]);
   const keyDown=(event:KeyboardEvent<HTMLDivElement>)=>{
     if(event.key==="Escape"){event.preventDefault();event.stopPropagation();finish(false);return}
     if(event.key!=="Tab")return;

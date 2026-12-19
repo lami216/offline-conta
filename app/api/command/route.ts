@@ -5,7 +5,8 @@ import {postPartyOpening,updatePartyOpening,voidPartyOpening} from "../../../lib
 import {handlePayrollCommand} from "../../../lib/payroll.ts";
 import {resolveInvoiceLineTotal,sumInvoiceLineTotals} from "../../invoice-line-amount.ts";
 import { expenseBusinessDate, expenseEditDateTime, expensePostDateTime } from "../../expense-date-time.ts";
-import { invoiceDateCorrection, invoiceCreateDateTime, localShopDay } from "../../../lib/invoice-dates.ts";
+import { assertInvoiceReview, consumeInvoiceReview, prepareInvoiceReview } from "../../../lib/invoice-date-review.ts";
+import { invoiceDateCorrection, invoiceCreateDateTime, invoiceEffectiveDay, localShopDay } from "../../../lib/invoice-dates.ts";
 import { datedOperationFields, operationCreateDates, operationEditDates } from "../../../lib/operation-dates.ts";
 import { nextOpeningCorrectionSequence, selectLatestOpeningCorrection } from "../../opening-correction-order.ts";
 import { requireValidLicense } from "../../../lib/license.ts";
@@ -580,7 +581,8 @@ async function requireInitialOpeningDocument(db: Db, session: ClientSession, doc
   return { original, product, productId, state };
 }
 
-async function executeCommand(db: Db, session: ClientSession, body: Input) {
+type InvoiceReview = ReturnType<typeof consumeInvoiceReview>;
+async function executeCommand(db: Db, session: ClientSession, body: Input, review?: InvoiceReview) {
   const type = text(body.type);
   if (["account-opening-balance-correction.update", "account-opening-balance-correction.void"].includes(type)) {
     const source = await db.collection("financialMovements").findOne({ id: text(body.movementId ?? body.documentId), type: "opening-balance-correction", importedFrom: "mobile-v23" }, { session });
@@ -948,6 +950,10 @@ async function executeCommand(db: Db, session: ClientSession, body: Input) {
       throw new CommandError("تغيّرت الفاتورة منذ فتحها. أعد فتحها قبل التعديل.", 409);
     }
     const correction = invoiceDateCorrection(body.businessDate, original);
+    if (correction) {
+      if (body.expectedRevision === undefined) throw new CommandError("تغيّرت الفاتورة منذ فتحها. أعد فتحها قبل التعديل.", 409);
+      assertInvoiceReview(review, correction.businessDate, invoiceEffectiveDay(original), new Date());
+    }
     if (isSale && await db.collection("documents").findOne({ kind: "return", status: "posted", parentDocumentId: documentId }, { session })) throw new CommandError("لا يمكن تعديل هذه الفاتورة القديمة لوجود حركة تاريخية مرتبطة بها.", 409);
     const dateFields = correction ? {
       ...correction,
@@ -1048,6 +1054,7 @@ async function executeCommand(db: Db, session: ClientSession, body: Input) {
       throw new CommandError("تغيّر اليوم قبل الحفظ. راجع تاريخ الفاتورة وأعد المحاولة.", 409);
     }
     const invoiceDate = invoiceCreateDateTime(body.businessDate, savedAt), { businessDate } = invoiceDate;
+    if (body.businessDate !== undefined) assertInvoiceReview(review, businessDate, null, savedAt);
     const dailySequence = isSale ? await nextSaleDayNumber(db, session, businessDate) : undefined;
     const pricingMode = body.pricingMode === "wholesale" ? "wholesale" : "retail";
     const snapshot = partyDelta ? await applyPartyNetDelta(db, session, partyId, partyDelta) : null;
@@ -1149,8 +1156,8 @@ async function executeCommand(db: Db, session: ClientSession, body: Input) {
   throw new CommandError("العملية غير مدعومة");
 }
 
-export async function execute(db: Db, session: ClientSession, body: Input) {
-  const result = await executeCommand(db, session, body);
+export async function execute(db: Db, session: ClientSession, body: Input, review?: InvoiceReview) {
+  const result = await executeCommand(db, session, body, review);
   await assignPendingVoucherNumbers(db, session);
   return result;
 }
@@ -1212,13 +1219,17 @@ async function executeAdmittedPost(request: Request, admission: CommandAdmission
     const db=await getDatabase(),receipts=db.collection("commandReceipts"),prior=await receipts.findOne({_id:idempotencyKey as never});
     if(prior){if(prior.fingerprint!==fingerprint)return Response.json({error:"مفتاح العملية مستخدم لطلب مختلف"},{status:409});if(prior.status==="committed")return Response.json(prior.result);return Response.json({error:"العملية قيد التنفيذ"},{status:409});}
     const activityPrincipal=await getPrincipalFromRequest(request);if(!activityPrincipal)return Response.json({error:"غير مصرح"},{status:401});
+    if(request.headers.get("X-Invoice-Date-Review")==="prepare") {
+      return await prepareInvoiceReview(db,request,body,idempotencyKey,fingerprint);
+    }
+    const review=consumeInvoiceReview(request,idempotencyKey,fingerprint);
     let result:unknown="",response:unknown;
     try{admission.assertCanMutate();await db.transaction(async session=>{
       admission.assertCanMutate();
       await receipts.insertOne({_id:idempotencyKey as never,commandType:type,fingerprint,status:"processing",createdAt:new Date()},{session});
       await db.collection("auditEvents").insertOne({id:id("audit"),action:type,status:"started",createdAt:new Date()},{session});
       const activity=await beginActivity(db,type,body,activityActor(activityPrincipal));
-      result=await execute(db,session,body);response=typeof result==="object"&&result?result:{id:result};
+      result=await execute(db,session,body,review);response=typeof result==="object"&&result?result:{id:result};
       await finishActivity(db,activity,result);
       await db.collection("auditEvents").insertOne({id:id("audit"),action:type,entityId:typeof result==="object"&&result?(result as {id?:unknown}).id:result,status:"committed",createdAt:new Date()},{session});
       await receipts.updateOne({_id:idempotencyKey as never},{$set:{status:"committed",result:response,committedAt:new Date()}},{session});

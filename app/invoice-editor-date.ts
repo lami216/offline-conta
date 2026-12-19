@@ -18,6 +18,34 @@ export async function newInvoiceDayFields(
   }
 }
 
+export type InvoiceDayPreview = { day: string; today: string; previous: string | null };
+export type ReviewInvoiceDay = (preview: InvoiceDayPreview) => Promise<boolean>;
+export type EditorVersion = { id: string; revision: number };
+
+export function editorIsCurrent(id: string | null, version: EditorVersion | null,
+  live: { id: string; status: string; revision?: number } | null) {
+  if (!id) return !live;
+  return !!version && version.id === id && live?.id === id && live.status === "posted" &&
+    version.revision === Number(live.revision ?? 0);
+}
+
+// Only the date control supplies a reviewer. A plain command cannot silently
+// promote its businessDate to a reviewed change. Send the same bytes both times.
+export async function sendAccountingCommand(payload: string, review?: ReviewInvoiceDay) {
+  const key = crypto.randomUUID();
+  const send = (approval?: string) => fetch("/api/command", {
+    method:"POST", body:payload, headers:{"content-type":"application/json", "Idempotency-Key":key,
+      ...(approval ? {"X-Invoice-Date-Review":approval} : {})},
+  });
+  if (!review) return send();
+  const response = await send("prepare");
+  if (!response.ok) return response;
+  const preview = await response.json();
+  if (!preview || typeof preview.ticket !== "string" || !preview.ticket) throw new Error("طلب تصحيح تاريخ الفاتورة غير صالح");
+  if (!await review(preview)) return null;
+  return send(preview.ticket);
+}
+
 // Empty is deliberate. A new invoice follows the shop clock until the server saves
 // it. An existing invoice follows its stored day, even when that day isn't today.
 export function invoiceEditorDay(choice: string, invoice: SavedInvoice | null, today: string) {

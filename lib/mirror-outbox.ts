@@ -32,7 +32,12 @@ function project(row:Row,entityType:string,category:(id:string)=>string){
   const key=kind(entityType,row);
   return {
     number:name(row.number),label:name(row.name||row.title||row.expenseCategoryName||row.kind||entityType),
-    party:name(row.partyName),warehouse:name(row.warehouseName),method:name(row.paymentAccountName||row.paymentMethod),
+    party:name(row.partyName),warehouse:name(row.warehouseName),method:name(row.paymentMethod||row.paymentAccountName),
+    ...(row.fromAccountId&&row.toAccountId?{fromMethod:name(row.fromAccountId,160),toMethod:name(row.toAccountId,160)}:{}),
+    ...((row.partyCashDirection==="in"||row.partyCashDirection==="out")?{direction:row.partyCashDirection}:{}),
+    ...(row.overnightPosting?{lateEntry:true}:{}),
+    ...(typeof row.dayCutoff==="string"&&/^([01]\d|2[0-3]):[0-5]\d$/.test(row.dayCutoff)?{dayCutoff:row.dayCutoff}:{}),
+    ...(typeof row.recordedAt==="string"&&Number.isFinite(Date.parse(row.recordedAt))?{recordedAt:new Date(row.recordedAt).toISOString()}:{}),
     ...(day?{day}:{}),total:amount(row.total??row.amount),paid:amount(row.paidTotal),due:amount(row.dueTotal),
     price:amount(row.piecePrice),cost:amount(row.pieceCost),packSize:amount(row.packSize),balance:amount(row.net??row.balance),
     sku:name(row.sku),category:name(row.categoryId),

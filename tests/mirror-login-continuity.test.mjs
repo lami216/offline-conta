@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { POST } from "../app/api/unified/route.ts";
 import { createSession, getPrincipalFromRequest, hashPassword } from "../lib/auth.ts";
-import { getDatabase, closeDatabase } from "../lib/sqlite.ts";
+import { getDatabase, closeDatabase, transferState } from "../lib/sqlite.ts";
 import { getLicenseStatus, resetLicenseRuntimeState } from "../lib/license.ts";
 import { ONLINE_WINDOWS_ISSUER, ONLINE_WINDOWS_PUBLIC_KEY } from "../lib/license-public-key.ts";
 import { mirrorBinding, remaining } from "../lib/mirror-outbox.ts";
@@ -155,4 +155,14 @@ test("live cloud login does not reopen the login screen, stale cookie is cleared
   assert.match(expired.headers.get("set-cookie"),/Max-Age=0/);
   assert.notEqual((await expired.json()).status,"already_cloud");
   assert.equal((await post("login",credentials,session)).status,403);
+});
+
+test("new lossy product-only promotion is blocked before any local freeze or upload",async t=>{
+  const state=await setup(t);state.approved=true;
+  await getDatabase().collection("products").insertOne({id:"before",name:"existing"});
+  const offer=await (await post("login",credentials)).json();
+  const reply=await post("confirm",{token:offer.token,source:"existing"});
+  const result=await post("promote",{confirm:"cloud-only"},cookie(reply));
+  assert.equal(result.status,409);assert.deepEqual(await result.json(),{error:"conversion_unavailable"});
+  assert.equal(transferState(getDatabase().native),null);assert.equal((await getDatabase().collection("products").findOne({id:"before"})).name,"existing");
 });

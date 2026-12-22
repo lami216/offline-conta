@@ -9,7 +9,8 @@ import { getDeviceId, getLicenseStatus, installLicense, installOnlineLicense, Li
 import { LICENSE_KEY_ID, LICENSE_V2_KEY_ID, ONLINE_WINDOWS_ISSUER } from "./license-public-key.ts";
 import { deliverBatch,disconnectMirror,linkMirror,mirrorBinding,remaining,type Binding } from "./mirror-outbox.ts";
 
-import { freezeSnapshot,frozenProducts,InventoryError,markCloud,sendInventory } from "./v7-transfer.ts";
+import { pumpMirrorBackup, mirrorBackupOwnerAction, mirrorBackupHeld } from "./mirror-backup-client.ts";
+import { frozenProducts,InventoryError,markCloud,sendInventory } from "./v7-transfer.ts";
 
 const platform="windows";
 type Data=Record<string,unknown>;
@@ -17,6 +18,7 @@ type LoginContext={db:SqliteDatabase;actorId?:string;sessionCookie:(db:SqliteDat
 type ConsentScope={profile:string;prior:string;actorId?:string;proof:string|null;hasUsers:boolean};
 type Approval={shopId:string;shopName:string;username:string;licenseText?:string;expires:number;keyHash:string;deviceId:string;scope?:ConsentScope};
 const waiting=new Map<string,Approval>();
+let activatingLocal=false;
 const hash=(s:string)=>createHash("sha256").update(s).digest("hex");
 
 export function serviceConfig(){
@@ -42,7 +44,7 @@ export function signedText(s:string){
 }
 const fail=(error:string,status=400)=>Response.json({error},{status});
 async function remote(cfg:Config,path:string,body:Data){
-  const response=await fetch(cfg.origin+path,{method:"POST",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(12000),
+  const response=await fetch(cfg.origin+path,{method:"POST",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(path==="/v7/device/mirror-backups"?120000:12000),
     headers:{"content-type":"application/json"},body:JSON.stringify({...body,platform,deviceKey:cfg.deviceKey})});
   if(!response.ok)return {status:response.status,result:{} as Data};
   return {status:response.status,result:await response.json() as Data};
@@ -64,7 +66,7 @@ export async function deviceInfo(db:SqliteDatabase,manager:boolean){
   const ownerLogin=!!binding&&(!hasUsers||mirrorOwnerAllowed(db,binding));
   const preferred=saved?.mode==="mirror"&&!ownerLogin?"local":saved?.mode??(ownerLogin?"mirror":undefined);
   const transfer=transferState(db.native);
-  return {online:!!config,transfer,manager,setup:manager&&!hasLicense&&!hasUsers,hasUsers,hasLicense,ownerLogin,
+  return {online:!!config,transfer,mirrorHeld:mirrorBackupHeld(db),manager,setup:manager&&!hasLicense&&!hasUsers,hasUsers,hasLicense,ownerLogin,
     isFresh:isFreshShop(),hasFreshShop:hasFreshShop(),linked:!!binding,
     ...(preferred?{preferred,username:saved?.mode===preferred?saved.username:""}:{}),
     ...((manager||transfer)&&binding?{shopName:binding.shopName,pending:remaining(db)}:{})};
@@ -74,18 +76,48 @@ export async function enroll(cfg:Config,body:Data,manager:boolean,required?:Bind
   const scope=context?consentScope(context):undefined,username=body.username.trim();
   const deviceId=await getDeviceId(),deviceName=(hostname()+" · Windows "+release()).slice(0,180);
   const {status,result}=await remote(cfg,"/v7/device/login",{username,password:body.password,deviceId,deviceName,
-    onlineIssuer:ONLINE_WINDOWS_ISSUER,desktop:1,version:process.env.ALKARNA_BUILD_NUMBER??"v7"});
+    onlineIssuer:ONLINE_WINDOWS_ISSUER,desktop:1,localOnlyVersion:1,version:process.env.ALKARNA_BUILD_NUMBER??"v7"});
   if(status===202&&result?.status==="pending")return Response.json({status:"pending",deviceId},{status:202});
   if(status===429)return fail("limited",429);
   if(status===409||status===426)return fail("desktop_required",status);
   if(status!==200||result?.status!=="approved")return fail(status===403?"denied":status===401?"credentials":"unavailable",status===403?403:status===401?401:503);
   if(required&&(result.mode!=="cloud"||required.deviceId!==deviceId||required.keyHash!==cfg.keyHash||required.origin!==cfg.origin||required.shopId!==result.shopId))return fail("denied",403);
-  if(!unchanged(scope,context))return fail("retry",409);
+  if(activatingLocal||!unchanged(scope,context))return fail("retry",409);
   if(typeof result.shopId!=="string"||!result.shopId||typeof result.shopName!=="string")return fail("unavailable",502);
   if(result.mode==="cloud"&&typeof result.ticket==="string"&&result.ticket){
     const response=await startCloud(cfg.origin,result.ticket,username,"standard",result.shopId,result.shopName);
     if(response.status===200)rememberLogin("cloud",username);
     return response;
+  }
+  // Activation-only accounts never grant an accounting session or create a reporting binding.
+  // The user must authenticate with the original local credentials (if required).
+  if(result.mode==="local"){
+    if(result.managerEnabled!==false||"ticket" in result||!context||required)return fail("denied",403);
+    if(mirrorBinding(context.db))return fail("linked",409);
+    if(activatingLocal||confirmingMirror||syncing||!unchanged(scope,context))return fail("retry",409);
+    activatingLocal=true;
+    try{
+      let installed=await getLicenseStatus();
+      if(installed.valid){
+        if(installed.license.deviceId!==deviceId||
+          installed.license.onlineIssuer===ONLINE_WINDOWS_ISSUER&&installed.license.storeId!==result.shopId)
+          return fail("linked",409);
+      }else{
+        if(typeof result.licenseText!=="string"||!result.licenseText)return fail("license",402);
+        try{
+          const content=signedText(result.licenseText),doc=parseLicenseFile(content);
+          if(doc.payload?.storeId!==result.shopId||!unchanged(scope,context)||mirrorBinding(context.db))return fail("linked",409);
+          if(doc.keyId===ONLINE_WINDOWS_ISSUER)await installOnlineLicense(content,result.shopId);
+          else if(doc.keyId===LICENSE_KEY_ID||doc.keyId===LICENSE_V2_KEY_ID)await installLicense(content);
+          else return fail("license",402);
+          installed=await getLicenseStatus();
+        }catch{return fail("license",402)}
+        if(!installed.valid||installed.license.deviceId!==deviceId||installed.license.storeId!==result.shopId)return fail("license",402);
+      }
+      if(!unchanged(scope,context)||mirrorBinding(context.db))return fail("retry",409);
+      localPreference();
+      return Response.json({status:"local"});
+    }finally{activatingLocal=false}
   }
   if(result.mode!=="mirror")return fail("unavailable",502);
   const now=Date.now();
@@ -121,7 +153,7 @@ export async function confirmMirror(cfg:Config,db:SqliteDatabase,token:string,so
   return finishMirror(cfg,db,item,source,allowOwnerLogin,context);
 }
 async function finishMirror(cfg:Config,db:SqliteDatabase,item:Approval,source:Source,allowOwnerLogin:boolean,context?:LoginContext){
-  if(confirmingMirror)return fail("retry",409);
+  if(confirmingMirror||activatingLocal)return fail("retry",409);
   confirmingMirror=true;
   try{
     if(!unchanged(item.scope,context))return fail("retry",409);
@@ -181,7 +213,7 @@ async function finishMirror(cfg:Config,db:SqliteDatabase,item:Approval,source:So
   }finally{confirmingMirror=false}
 }
 export async function switchProfile(db:SqliteDatabase,action:"original"|"resume"){
-  if(syncing||confirmingMirror||mirrorBinding(db)||transferState(db.native))return fail("retry",409);
+  if(activatingLocal||syncing||confirmingMirror||mirrorBinding(db)||transferState(db.native))return fail("retry",409);
   try{
     if(action==="original")await returnToOriginalShop();else await resumeFreshShop();
     waiting.clear();
@@ -194,17 +226,22 @@ async function upload(cfg:Config,db:SqliteDatabase,binding:Binding,confirm:boole
   const transfer=transferState(db.native);
   if(binding.origin!==cfg.origin||binding.keyHash!==cfg.keyHash)return fail("linked",409);
   if(transfer==="cloud")return Response.json({transfer});
-  const identity={shopId:binding.shopId,deviceId:binding.deviceId};
+  let identity:Data={shopId:binding.shopId,deviceId:binding.deviceId};
+  let mirrorRestore:unknown;
   if(!transfer){
     const status=await getLicenseStatus();
     if(!status.valid||binding.deviceId!==status.license.deviceId||binding.storeId!==status.license.storeId)return fail("license",402);
+    const backup=await pumpMirrorBackup(db,binding,body=>remote(cfg,"/v7/device/mirror-backups",body));
+    identity={...identity,...backup.identity};
+    mirrorRestore=!!backup.pending;
+    if(backup.restored)return Response.json({mirrorRestored:true,pending:remaining(db)});
     if(remaining(db)){
       const pending=await deliverBatch(db,binding,async events=>{
         const {status,result}=await remote(cfg,"/v7/sync",{...identity,events});
         if(status!==200||!Array.isArray(result.accepted))throw Error("Sync rejected");
         return result.accepted;
       });
-      if(pending)return Response.json({pending});
+      if(pending)return Response.json({pending,mirrorRestore});
     }
     await sendInventory(db,binding,async products=>{
       const r=await remote(cfg,"/v7/device/inventory",{...identity,products});
@@ -216,8 +253,15 @@ async function upload(cfg:Config,db:SqliteDatabase,binding:Binding,confirm:boole
   if(reply.status!==200)return fail("unavailable",reply.status);
   const {mode,requested}=reply.result;
   if(mode==="mirror"){
-    if(requested!==true||(!transfer&&!confirm))return Response.json({pending:remaining(db),requested:requested===true,transfer});
-    if(!transfer&&!await freezeSnapshot(db,binding))return Response.json({pending:remaining(db),requested:true});
+    // Historical promotion transfers product rows only. Never initiate a new
+    // irreversible local freeze from this build, even if an older service
+    // still reports a promotion request. Only reconcile a freeze that an
+    // already-installed older build had created.
+    if(!transfer){
+      if(confirm)return fail("conversion_unavailable",409);
+      return Response.json({pending:remaining(db),requested:false,conversionUnavailable:requested===true,mirrorRestore,mirrorHeld:mirrorBackupHeld(db)});
+    }
+    if(requested!==true)return Response.json({pending:remaining(db),requested:false,transfer});
     const response=await remote(cfg,"/v7/device/promote",{...identity,products:frozenProducts(db,binding)});
     if(response.status!==200||response.result.mode!=="cloud")return Response.json({transfer:"frozen",error:"retry"},{status:503});
   }else if(mode!=="cloud"||!transfer){
@@ -227,6 +271,7 @@ async function upload(cfg:Config,db:SqliteDatabase,binding:Binding,confirm:boole
   return Response.json({transfer:"cloud"});
 }
 export async function pumpMirror(cfg:Config,db:SqliteDatabase,confirm=false){
+  if(mirrorBackupHeld(db))return resumeHeldMirror(cfg,db);
   const binding=mirrorBinding(db);
   if(!binding)return Response.json({disconnected:true});
   if(syncing)return Response.json({busy:true},{status:202});
@@ -234,13 +279,43 @@ export async function pumpMirror(cfg:Config,db:SqliteDatabase,confirm=false){
   try{return await upload(cfg,db,binding,confirm)}
   catch(error){
     if(transferState(db.native))return Response.json({transfer:transferState(db.native),error:"retry"},{status:503});
+    if(mirrorBackupHeld(db))return Response.json({mirrorHeld:true,error:"retry"},{status:503});
     return fail(error instanceof InventoryError?"inventory":"unavailable",503);
   }finally{syncing=false}
 }
 export async function unlink(db:SqliteDatabase){
-  if(confirmingMirror||syncing||transferState(db.native))return fail("retry",409);
+  if(activatingLocal||confirmingMirror||syncing||transferState(db.native)||mirrorBackupHeld(db))return fail("retry",409);
   await db.transaction(async()=>disconnectMirror(db));
   waiting.clear();
   localPreference();
   return Response.json({status:"disconnected"});
+}
+
+export async function ownerMirrorBackup(cfg:Config,db:SqliteDatabase,body:Data){
+  const binding=mirrorBinding(db);
+  if(!binding||transferState(db.native)||binding.origin!==cfg.origin||binding.keyHash!==cfg.keyHash)return fail("denied",403);
+  if(syncing||confirmingMirror||activatingLocal)return Response.json({busy:true},{status:202});
+  const license=await getLicenseStatus();
+  if(!license.valid||binding.deviceId!==license.license.deviceId||binding.storeId!==license.license.storeId)return fail("license",402);
+  syncing=true;
+  try{return Response.json(await mirrorBackupOwnerAction(db,binding,x=>remote(cfg,"/v7/device/mirror-backups",x),body),{headers:{"cache-control":"no-store"}})}
+  catch{return Response.json({error:"retry",mirrorHeld:mirrorBackupHeld(db)},{status:409})}
+  finally{syncing=false}
+}
+
+// Resume only a locally persisted, already-confirmed restore. This is safe
+// before password login: ordinary login itself writes an audit row which a
+// frozen database rejects. Never enroll or initiate new snapshots from here.
+export async function resumeHeldMirror(cfg:Config,db:SqliteDatabase){
+  if(!mirrorBackupHeld(db))return Response.json({mirrorHeld:false});
+  const binding=mirrorBinding(db);
+  if(!binding||binding.origin!==cfg.origin||binding.keyHash!==cfg.keyHash||binding.deviceId!==await getDeviceId())return Response.json({error:"denied",mirrorHeld:true},{status:403});
+  if(syncing||confirmingMirror||activatingLocal)return Response.json({busy:true,mirrorHeld:true},{status:202});
+  syncing=true;
+  try{
+    if(!mirrorBackupHeld(db))return Response.json({mirrorHeld:false});
+    const result=await pumpMirrorBackup(db,binding,body=>remote(cfg,"/v7/device/mirror-backups",body));
+    return Response.json({mirrorHeld:mirrorBackupHeld(db),mirrorRestored:result.restored===true},{headers:{"cache-control":"no-store"}});
+  }catch{return Response.json({mirrorHeld:true,error:"retry"},{status:503})}
+  finally{syncing=false}
 }

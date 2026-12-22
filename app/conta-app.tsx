@@ -12,6 +12,7 @@ import { appendDocumentNote } from "../lib/document-notes";
 import EmployeesPage from "./employees-page";
 import ActivityReport from "./activity-report";
 import InvoiceDateAlerts from "./invoice-date-alerts";
+import CloudBackupPanel from "./cloud-backup-panel";
 import PerformanceReport from "./performance-report";
 import ExpenseCategorySelect from "./expense-category-select";
 import { expenseCategoryKindLabel, type ExpenseCategoryKind } from "./expense-category-kind";
@@ -844,7 +845,7 @@ function DataSettings({data,reload}:{data:BootstrapData;reload:()=>Promise<void>
 
 function SettingsPage({data,reload,tab}:{data:BootstrapData;reload:(options?:{blocking?:boolean})=>Promise<void>;tab:SettingsTab}) {
   const allowed=(target:SettingsTab)=>target==="license"||target==="contact"||target==="general"?true:target==="users"?(data.principal.principalType==="owner"||data.principal.permissions.includes("settings.users.manage")):(data.principal.principalType==="owner"||data.principal.permissions.some(permission=>["settings.backup.manage","settings.legacy.import"].includes(permission)));
-  return <section className="settings-page">{tab==="general"&&<GeneralSettings data={data} reload={reload}/>} {tab==="users"&&allowed("users")&&<UsersPermissions/>} {tab==="data"&&allowed("data")&&<DataSettings data={data} reload={reload}/>} {tab==="license"&&<SupportLicensePage onActivated={reload}/>} {tab==="contact"&&<SupportContactPage/>}</section>;
+  return <section className="settings-page">{tab==="general"&&<><GeneralSettings data={data} reload={reload}/>{data.cloud?.full&&data.cloud.backupAvailable===true&&<CloudBackupPanel key={data.cloud.shopId} cloud={data.cloud} onRestored={()=>reload({blocking:false})}/>}</>} {tab==="users"&&allowed("users")&&<UsersPermissions/>} {tab==="data"&&allowed("data")&&<DataSettings data={data} reload={reload}/>} {tab==="license"&&<SupportLicensePage onActivated={reload}/>} {tab==="contact"&&<SupportContactPage/>}</section>;
 }
 
 function SupportContactPage(){

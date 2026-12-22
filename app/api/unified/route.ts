@@ -6,7 +6,7 @@ import type { Binding } from "../../../lib/mirror-outbox.ts";
 import { createMirrorSession,getPrincipalFromRequest,SESSION_COOKIE,sessionCookieOptions,validSameOrigin } from "../../../lib/auth.ts";
 import { mirrorBinding } from "../../../lib/mirror-outbox.ts";
 import { getDatabase, transferState } from "../../../lib/sqlite.ts";
-import { confirmMirror, deviceInfo, enroll, pumpMirror, serviceConfig, switchProfile, unlink } from "../../../lib/unified-access.ts";
+import { confirmMirror, deviceInfo, enroll, pumpMirror, ownerMirrorBackup, resumeHeldMirror, serviceConfig, switchProfile, unlink } from "../../../lib/unified-access.ts";
 
 export const runtime="nodejs";
 const fail=(error:string,status:number)=>Response.json({error},{status});
@@ -46,7 +46,7 @@ export async function POST(request:Request){
     }
     if(body.action==="promote"){
       const cfg=serviceConfig();
-      return cfg&&manager&&principal?.principalType!=="user"&&body.confirm==="cloud-only"?await pumpMirror(cfg,db,true):fail("denied",403);
+      return cfg&&manager&&principal?.principalType!=="user"&&body.confirm==="cloud-only"?fail("conversion_unavailable",409):fail("denied",403);
     }
     if(body.action==="original"||body.action==="resume"){
       if(!manager)return fail("owner",403);
@@ -57,6 +57,8 @@ export async function POST(request:Request){
     if(body.action==="unlink")return manager?await unlink(db):fail("owner",403);
     const cfg=serviceConfig();
     if(!cfg)return fail("unavailable",503);
+    if(body.action==="resumeRestore")return await resumeHeldMirror(cfg,db);
+    if(body.action==="mirrorBackup")return manager&&principal?await ownerMirrorBackup(cfg,db,body):fail("owner",403);
     if(body.action==="login")return await enroll(cfg,body,manager,undefined,context);
     if(body.action==="confirm"){
       if(!manager)return fail("owner",403);

@@ -19,7 +19,7 @@ jobs:
   build:
     # Keep the VS2022 image pinned until the complete packaged Windows smoke is green elsewhere.
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -62,69 +62,39 @@ jobs:
       - run: npm run desktop:test-server
       - run: npm run desktop:dist:win
       - run: npm run desktop:test-packaged
-      # Use the known 0.1.37 installer while its GitHub artifact is retained.
-      # Later builds continue to assert the fixed profile, paths and uninstall key.
-      - name: Check retained Windows baseline
-        id: baseline
+      # Fail closed on exact prior artifact expiration/unavailability; never downgrade
+      # the release criterion to a marker-only fresh install.
+      - name: Require the exact successful previous Windows artifact
         shell: pwsh
-        run: |
-          if ([datetime]::UtcNow -lt [datetime]'2026-12-31T19:00:00Z') { 'available=yes' >> $env:GITHUB_OUTPUT }
-      - name: Download earlier Windows setup for the upgrade test
-        if: steps.baseline.outputs.available == 'yes'
-        uses: actions/download-artifact@v7
-        with:
-          name: AlKarna-Windows-x64-947
-          run-id: 50430853980
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/previous-alkarna
-      - name: Verify AlKarna in-place upgrade and reinstall on a clean Windows runner
-        shell: pwsh
-        timeout-minutes: 7
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $setup = (Resolve-Path -LiteralPath 'dist/AlKarna-Setup-x64.exe').Path
-          $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
-          $target = Join-Path $env:LOCALAPPDATA 'Programs\alkarna-desktop'
-          $dataRoot = Join-Path $env:APPDATA 'الكرنه'
-          $exe = Join-Path $target 'الكرنه.exe'
-          $previous = Join-Path $env:RUNNER_TEMP 'previous-alkarna\AlKarna-Setup-x64.exe'
-          if ((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $dataRoot)) { throw 'Expected a fresh Windows runner' }
-          function Install-AlKarna([string]$path, [string]$expected) {
-            $job = Start-Process -FilePath $path -ArgumentList '/S','/currentuser' -WindowStyle Hidden -Wait -PassThru
-            if ($job.ExitCode -ne 0) { throw "Installer returned $($job.ExitCode)" }
-            $info = (Get-Item -LiteralPath $exe).VersionInfo
-            if ($info.FileVersion -ne $expected -and $info.ProductVersion -ne $expected) { throw "Expected version $expected" }
-            if ($info.ProductName -ne 'الكرنه') { throw 'AlKarna branding mismatch' }
-            $entries = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty | Where-Object { $_.DisplayName -like 'الكرنه*' })
-            if ($entries.Count -ne 1 -or $entries[0].DisplayVersion -ne $expected) { throw 'Incorrect Windows uninstall registration' }
-            return $entries[0].PSChildName
-          }
-          $key = $null
-          if (Test-Path -LiteralPath $previous) {
-            if ((Get-FileHash -LiteralPath $previous).Hash -ne '406819DA067A8EA97FAADF6DE5D8FB9E989FD39D28B1143D2A24D60828FAF671') { throw 'Unexpected baseline hash' }
-            $key = Install-AlKarna $previous '0.1.37'
-            Write-Host "Existing 0.1.37 installation verified"
-          }
-          $id = [guid]::NewGuid().ToString()
-          $markers = @('data\alkarna.sqlite','data\alkarna.sqlite-wal','config\license.alkarna-license','config\install-v7.bin','printing-settings.json')
-          foreach ($relative in $markers) {
-            $marker = Join-Path $dataRoot $relative
-            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($marker)) | Out-Null
-            Set-Content -LiteralPath $marker -Value $id -NoNewline
-          }
-          foreach ($pass in 1,2) {
-            $updatedKey = Install-AlKarna $setup $version
-            if ($key -and $key -ne $updatedKey) { throw 'Windows uninstall key changed' }
-            $key = $updatedKey
-            foreach ($relative in $markers) {
-              if ((Get-Content -LiteralPath (Join-Path $dataRoot $relative) -Raw) -ne $id) { throw "Modified: $relative" }
-            }
-            if (Test-Path -LiteralPath (Join-Path $target 'resources\alkarna-runtime\.dev-data')) { throw 'Development state in installer' }
-            foreach ($file in 'resources\app.asar','resources\alkarna-runtime\server.js','Uninstall الكرنه.exe') {
-              if (!(Test-Path -LiteralPath (Join-Path $target $file) -PathType Leaf)) { throw "Missing $file" }
-            }
-            Write-Host "Pass $pass verified, AlKarna $version, same Windows registration and profile markers."
-          }
+          $run = gh api 'repos/lami216/offline-conta/actions/runs/50815784326' | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne 'f508e6c33b7ebab62b5267ba218dcee9b521e8c9' -or $run.head_branch -ne 'feat/alkarna-recovery-20261218' -or $run.conclusion -ne 'success') { throw 'Verified prior workflow identity changed' }
+          $artifact = gh api 'repos/lami216/offline-conta/actions/artifacts/17445001346' | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $artifact.id -ne 17445001346 -or $artifact.name -ne 'AlKarna-Windows-x64-954' -or $artifact.expired -or $artifact.workflow_run.id -ne 50815784326 -or $artifact.workflow_run.head_sha -ne 'f508e6c33b7ebab62b5267ba218dcee9b521e8c9' -or $artifact.digest -ne 'sha256:945ed3b96f4caa011e5ff7a405accf7cea45e09656c8cc9e19413a59604b72d3') { throw 'Original previous installer artifact unavailable or not the exact verified archive' }
+      - name: Download original previous installer by immutable artifact identity
+        uses: actions/download-artifact@v7
+        with:
+          artifact-ids: 17445001346
+          run-id: 50815784326
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/previous-alkarna
+          merge-multiple: true
+      - name: Require genuine in-place installed-app upgrade and repeat installation
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          & scripts/test-windows-installer-upgrade.ps1 -Edition standard -PreviousSetupPath (Join-Path $env:RUNNER_TEMP 'previous-alkarna/AlKarna-Setup-x64.exe') -CandidateSetupPath 'dist/AlKarna-Setup-x64.exe' -EvidencePath 'test-output/installer-upgrade'
+      - name: Upload installer upgrade evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: AlKarna-in-place-upgrade-${{ github.run_number }}
+          path: test-output/installer-upgrade/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Upload mobile restore evidence
         if: always()
         uses: actions/upload-artifact@v7

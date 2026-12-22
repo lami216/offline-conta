@@ -6,6 +6,7 @@ import { CAPABILITIES, type Principal } from "./auth.ts";
 import { SqliteDatabase, ensureDatabaseSchema, type SqliteSession } from "./sqlite.ts";
 import { withCloudScope } from "./cloud-runtime.ts";
 import { activityAuditCursor } from "./activity.ts";
+import { createBackupAccess, validateBackup, validateMirrorBackup, backupProjection, type BackupContext, type BackupTransaction } from "./desktop-cloud-backup.ts";
 import { toMirrorEvents } from "./mirror-outbox.ts";
 import type { ActivityRow } from "../app/activity-types.ts";
 import { GET as bootstrap } from "../app/api/bootstrap/route.ts";
@@ -45,7 +46,7 @@ export type DesktopInput = {
 };
 type Event = ReturnType<typeof toMirrorEvents>[number] & { deviceRef: string };
 type Reply = {
-  status: number; body: unknown; revision: number; events?: Event[];
+  status: number; body: unknown; revision: number; epoch?: string; events?: Event[];
   ack?: (acceptedIds: string[]) => Promise<void>;
 };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -95,6 +96,17 @@ function openShop(file: string, tenant: string) {
     if (!native.prepare("SELECT 1 FROM desktop_shop WHERE tenant=? AND edition=?").get(tenant,edition)) {
       throw new Error("Wrong shop or edition");
     }
+    // Add metadata to older tenants without changing business tables or accepting a second generation.
+    native.transaction(() => {
+      const cols = new Set((native.prepare("PRAGMA table_info(desktop_shop)").all() as {name:string}[]).map(c=>c.name));
+      if (!cols.has("epoch")) native.exec("ALTER TABLE desktop_shop ADD COLUMN epoch TEXT NOT NULL DEFAULT ''");
+      if (!cols.has("revision_at")) native.exec("ALTER TABLE desktop_shop ADD COLUMN revision_at TEXT NOT NULL DEFAULT ''");
+      native.prepare("UPDATE desktop_shop SET epoch=? WHERE singleton=1 AND epoch=''").run("initial");
+      native.prepare("UPDATE desktop_shop SET revision_at=? WHERE singleton=1 AND revision_at=''").run(new Date().toISOString());
+      const receipts = new Set((native.prepare("PRAGMA table_info(desktop_receipts)").all() as {name:string}[]).map(c=>c.name));
+      if (!receipts.has("stale")) native.exec("ALTER TABLE desktop_receipts ADD COLUMN stale INTEGER NOT NULL DEFAULT 0 CHECK(stale IN (0,1))");
+      native.exec("CREATE TABLE IF NOT EXISTS desktop_backup_restores (epoch TEXT PRIMARY KEY, prior_epoch TEXT NOT NULL, revision INTEGER NOT NULL, backup_id TEXT NOT NULL, recovery_id TEXT NOT NULL, actor TEXT NOT NULL, restored_at TEXT NOT NULL)");
+    })();
     ensureDatabaseSchema(native);
     // The normal audit projection covers most stock changes. Track touched
     // rows as well, including indirect stock corrections and bottle usage.
@@ -201,9 +213,10 @@ async function dispatch(db: CloudDatabase, ctx: DesktopContext, input: DesktopIn
     try { body = JSON.parse(input.body); } catch { return fail(400,invalid,revision); }
     if (!body || typeof body !== "object" || Array.isArray(body)) return fail(400,invalid,revision);
     fingerprint = hash(JSON.stringify([ctx.deviceRef || ctx.deviceId,input.method,route,body]));
-    const prior = native.prepare("SELECT fingerprint,status,response FROM desktop_receipts WHERE id=?").get(input.key) as
-      {fingerprint:string;status:number;response:string} | undefined;
+    const prior = native.prepare("SELECT fingerprint,status,response,stale FROM desktop_receipts WHERE id=?").get(input.key) as
+      {fingerprint:string;status:number;response:string;stale:number} | undefined;
     if (prior) {
+      if (prior.stale) return fail(409,stale,revision);
       if (prior.fingerprint !== fingerprint) return fail(409,"مفتاح العملية مستخدم لطلب مختلف",revision);
       return {status:prior.status,body:JSON.parse(prior.response),revision};
     }
@@ -224,7 +237,7 @@ async function dispatch(db: CloudDatabase, ctx: DesktopContext, input: DesktopIn
     native.prepare("INSERT INTO desktop_receipts(id,fingerprint,status,response) VALUES(?,?,?,?)")
       .run(input.key!,fingerprint,response.status,JSON.stringify(body));
   }
-  if (writing || changed) native.exec("UPDATE desktop_shop SET revision=revision+1 WHERE singleton=1");
+  if (writing || changed) native.prepare("UPDATE desktop_shop SET revision=revision+1,revision_at=? WHERE singleton=1").run(new Date().toISOString());
   return {status:response.status,body,revision:revisionOf(db)};
 }
 
@@ -277,6 +290,8 @@ export function createDesktopEngine(baseDir: string) {
         if (native.inTransaction) native.exec("ROLLBACK");
         throw error;
       }
+      const epoch = (native.prepare("SELECT epoch FROM desktop_shop WHERE singleton=1").get() as {epoch:string}).epoch;
+      reply.epoch = epoch;
       const pending = native.prepare("SELECT payload FROM desktop_events ORDER BY seq LIMIT 500").all() as {payload:string}[];
       if (pending.length) {
         const events: Event[] = pending.map(r => JSON.parse(r.payload));
@@ -285,6 +300,7 @@ export function createDesktopEngine(baseDir: string) {
         reply.ack = async accepted => serialized(file,async () => {
           ctx.authorize();
           const target = get(file,tenant).native;
+          if ((target.prepare("SELECT epoch FROM desktop_shop WHERE singleton=1").get() as {epoch:string}).epoch !== epoch) return;
           const remove = target.prepare("DELETE FROM desktop_events WHERE id=?");
           target.transaction(() => {
             for (const id of accepted) if (sent.has(id)) remove.run(id);
@@ -294,7 +310,27 @@ export function createDesktopEngine(baseDir: string) {
       return reply;
     });
   }
-  return Object.assign(engine,{close() {
+  async function withBackupTransaction<T>(ctx: BackupContext, work: (tx: BackupTransaction)=>Promise<T>): Promise<T> {
+    ctx.authorize();
+    if (!ctx.shopId || !ctx.deviceId || ctx.edition !== edition) throw Object.assign(new Error("Wrong backup tenant or edition"),{status:403});
+    const tenant=hash(ctx.shopId),file=join(root,tenant+".sqlite");
+    return serialized(file,async()=>{
+      ctx.authorize();
+      const db=get(file,tenant),native=db.native;
+      native.exec("BEGIN IMMEDIATE");
+      const access=createBackupAccess(db,ctx,tenant,edition);
+      try {
+        const result=await work(access.tx);
+        ctx.authorize();
+        native.exec("COMMIT");
+        return result;
+      } catch(error) {
+        if(native.inTransaction)native.exec("ROLLBACK");
+        throw error;
+      } finally { access.close(); }
+    });
+  }
+  return Object.assign(engine,{withBackupTransaction,validateBackup:(data:unknown)=>validateBackup(data,edition),validateMirrorBackup,backupProjection:(data:unknown,ctx:Parameters<typeof backupProjection>[1],epoch:string,actor:string,at:string)=>{if(ctx.edition!==edition)throw new Error("Wrong projection edition");return backupProjection(data,ctx,epoch,actor,at);},close() {
     for (const [path,db] of handles) {
       if (queues.has(path)) throw new Error("Active shop request");
       db.close();

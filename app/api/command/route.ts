@@ -43,6 +43,12 @@ class CommandError extends Error {
 }
 const id = (prefix: string) => `${prefix}-${crypto.randomUUID()}`;
 const text = (v: unknown) => typeof v === "string" ? v.trim() : "";
+// An absent field means preserve the old note on edit. An explicit blank clears it.
+const invoiceNoteFields=(body: Input): { note?: string|null } => {
+  if (!Object.hasOwn(body,"note")) return {};
+  if (typeof body.note!=="string" || body.note.length>4096) throw new CommandError("الملاحظة غير صالحة");
+  return {note:body.note.trim()||null};
+};
 const num = (v: unknown) => typeof v === "number" ? v : Number(v);
 const positive = (v: unknown, label: string, allowZero = false) => {
   const n = num(v); if (!Number.isFinite(n) || (allowZero ? n < 0 : n <= 0)) throw new CommandError(`${label} غير صالح`); return n;
@@ -611,8 +617,14 @@ async function executeCommand(db: Db, session: ClientSession, body: Input, revie
   if(type==="expense-category.create")return createExpenseCategory(db,session,body);
   if(type==="expense-category.update")return updateExpenseCategory(db,session,body);
   if(type==="expense-category.delete")return deleteExpenseCategory(db,session,body);
+  const transferNote = type === "transfer.update" ? invoiceNoteFields(body) : {};
   const lifecycle = await executeLifecycleCommand(db, session, body);
-  if (lifecycle.handled) return lifecycle.result;
+  if (lifecycle.handled) {
+    if (type === "transfer.update" && Object.hasOwn(transferNote, "note")) {
+      await db.collection("documents").updateOne({ id: text(body.documentId), kind: "transfer", status: "posted" }, { $set: transferNote }, { session });
+    }
+    return lifecycle.result;
+  }
   if (type === "opening-stock-initial.void") {
     const documentId = text(body.documentId), context = await requireInitialOpeningDocument(db, session, documentId);
     const state = context.state;
@@ -1022,7 +1034,7 @@ async function executeCommand(db: Db, session: ClientSession, body: Input, revie
     await reverseInvoicePayment(db, session, original, kind);
     const partyEffect = party ? (isSale ? dueTotal : -dueTotal) : 0;
     const snapshot = party ? await applyPartyNetDelta(db, session, partyId, partyEffect) : null;
-    const revised = { ...dateFields, partyId: partyId || null, partyName: party?.name ?? (isSale ? "بيع مباشر" : "شراء مباشر"), warehouseId, warehouseName: warehouse.name, paymentMethod, ...(Array.isArray(body.tenders)||Array.isArray(original.tenders)?{tenders}:{}), total, paidTotal, cashAmount: paidTotal, dueTotal, lines: calculated, ...(snapshot ? { partyBalanceBefore: snapshot.before, partyBalanceDelta: snapshot.delta, partyBalanceAfter: snapshot.after } : {}), ...(isSale ? { pricingMode: body.pricingMode === "wholesale" ? "wholesale" : "retail" } : {}), updatedAt: new Date(), revision: Number(original.revision ?? 0) + 1 };
+    const revised = { ...dateFields, ...invoiceNoteFields(body), partyId: partyId || null, partyName: party?.name ?? (isSale ? "بيع مباشر" : "شراء مباشر"), warehouseId, warehouseName: warehouse.name, paymentMethod, ...(Array.isArray(body.tenders)||Array.isArray(original.tenders)?{tenders}:{}), total, paidTotal, cashAmount: paidTotal, dueTotal, lines: calculated, ...(snapshot ? { partyBalanceBefore: snapshot.before, partyBalanceDelta: snapshot.delta, partyBalanceAfter: snapshot.after } : {}), ...(isSale ? { pricingMode: body.pricingMode === "wholesale" ? "wholesale" : "retail" } : {}), updatedAt: new Date(), revision: Number(original.revision ?? 0) + 1 };
     await db.collection("documents").updateOne({ id: documentId, status: "posted" }, { $set: revised, ...(!snapshot ? { $unset: { partyBalanceBefore: "", partyBalanceDelta: "", partyBalanceAfter: "" } } : {}) }, { session });
     await postTenders(db,session,{...original,...revised},kind,tenders);
     if(partyId===String(original.partyId??""))await preserveHistoricalPartyArchiveIfBalanced(db,session,partyId,preserveOriginalPartyArchive,originalPartyArchivedAt);
@@ -1068,7 +1080,7 @@ async function executeCommand(db: Db, session: ClientSession, body: Input, revie
     const dailySequence = isSale ? await nextSaleDayNumber(db, session, businessDate) : undefined;
     const pricingMode = body.pricingMode === "wholesale" ? "wholesale" : "retail";
     const snapshot = partyDelta ? await applyPartyNetDelta(db, session, partyId, partyDelta) : null;
-    const doc = { ...await numberedDocument(db, session, isSale ? "sale" : "purchase", isSale ? "SAL" : "PUR"), ...invoiceDate, revision: 0, ...(isSale ? { dailySequence, pricingMode } : {}), partyId: partyId || null, partyName: party?.name ?? (isSale ? "بيع مباشر" : "شراء مباشر"), warehouseId, warehouseName: warehouse.name, destinationWarehouseId: null, destinationWarehouseName: null, parentDocumentId: null, paymentMethod, ...(Array.isArray(body.tenders)?{tenders}:{}), title: null, total, dueTotal: due, paidTotal, cashAmount, ...(snapshot ? { partyBalanceBefore:snapshot.before, partyBalanceDelta:snapshot.delta, partyBalanceAfter:snapshot.after } : {}), lines: calculated };
+    const doc = { ...await numberedDocument(db, session, isSale ? "sale" : "purchase", isSale ? "SAL" : "PUR"), ...invoiceDate, ...invoiceNoteFields(body), revision: 0, ...(isSale ? { dailySequence, pricingMode } : {}), partyId: partyId || null, partyName: party?.name ?? (isSale ? "بيع مباشر" : "شراء مباشر"), warehouseId, warehouseName: warehouse.name, destinationWarehouseId: null, destinationWarehouseName: null, parentDocumentId: null, paymentMethod, ...(Array.isArray(body.tenders)?{tenders}:{}), title: null, total, dueTotal: due, paidTotal, cashAmount, ...(snapshot ? { partyBalanceBefore:snapshot.before, partyBalanceDelta:snapshot.delta, partyBalanceAfter:snapshot.after } : {}), lines: calculated };
     for (const line of input) await changeStock(db, session, map.get(line.productId)!, warehouse, isSale ? -line.quantity : line.quantity, doc, isSale ? "sale" : "purchase");
     await db.collection("documents").insertOne(doc, { session });
     if (!isSale) for (const line of calculated) await db.collection("products").updateOne({ id: line.productId }, { $set: { lastPurchaseCost: line.unitPrice, lastPurchaseAt: doc.occurredAt, lastPurchaseCostSource: "purchase" } }, { session });
@@ -1077,7 +1089,7 @@ async function executeCommand(db: Db, session: ClientSession, body: Input, revie
   }
   if (type === "transfer.post") {
     const input = lines(body), fromId = text(body.fromWarehouseId), toId = text(body.toWarehouseId); if (!fromId || fromId === toId) throw new CommandError("اختر مخزنين مختلفين");
-    const [from, to] = await Promise.all([warehouses(db).findOne({ _id: fromId, isArchived: { $ne: true } }, { session }), warehouses(db).findOne({ _id: toId, isArchived: { $ne: true } }, { session })]); if (!from || !to) throw new CommandError("أحد المخازن غير موجود", 404); const map = await products(db, session, input), doc = { ...baseDocument("transfer", "TRF"), ...operationCreateDates(body.businessDate, new Date(), dayCutoff), revision: 0, partyId: null, partyName: null, warehouseId: fromId, warehouseName: from.name, destinationWarehouseId: toId, destinationWarehouseName: to.name, parentDocumentId: null, paymentMethod: null, title: null, total: 0, dueTotal: 0, paidTotal: 0, lines: input.map(l => ({ id: id("line"), productId: l.productId, description: map.get(l.productId)!.name, quantity: l.quantity, unitPrice: 0, lineTotal: 0 })) };
+    const [from, to] = await Promise.all([warehouses(db).findOne({ _id: fromId, isArchived: { $ne: true } }, { session }), warehouses(db).findOne({ _id: toId, isArchived: { $ne: true } }, { session })]); if (!from || !to) throw new CommandError("أحد المخازن غير موجود", 404); const map = await products(db, session, input), doc = { ...baseDocument("transfer", "TRF"), ...operationCreateDates(body.businessDate, new Date(), dayCutoff), ...invoiceNoteFields(body), revision: 0, partyId: null, partyName: null, warehouseId: fromId, warehouseName: from.name, destinationWarehouseId: toId, destinationWarehouseName: to.name, parentDocumentId: null, paymentMethod: null, title: null, total: 0, dueTotal: 0, paidTotal: 0, lines: input.map(l => ({ id: id("line"), productId: l.productId, description: map.get(l.productId)!.name, quantity: l.quantity, unitPrice: 0, lineTotal: 0 })) };
     for (const line of input) { const p = map.get(line.productId)!; await changeStock(db, session, p, from, -line.quantity, doc, "transfer-out"); await changeStock(db, session, p, to, line.quantity, doc, "transfer-in"); } await db.collection("documents").insertOne(doc, { session }); return doc.id;
   }
   if (type === "adjustment.post") {
@@ -1233,6 +1245,7 @@ async function executeAdmittedPost(request: Request, admission: CommandAdmission
     if(!idempotencyKey||idempotencyKey.length>200)return Response.json({error:"مفتاح العملية مطلوب"},{status:400});
     const fingerprint=Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(body)))).toString("hex");
     const db=await getDatabase(),receipts=db.collection("commandReceipts"),prior=await receipts.findOne({_id:idempotencyKey as never});
+    if(db.native.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v7_mirror_backup'").get()&&db.native.prepare("SELECT 1 FROM v7_mirror_backup WHERE phase IN ('frozen','ack')").get())return Response.json({error:"Mirror restore pending"},{status:409});
     if(prior){if(prior.fingerprint!==fingerprint)return Response.json({error:"مفتاح العملية مستخدم لطلب مختلف"},{status:409});if(prior.status==="committed")return Response.json(prior.result);return Response.json({error:"العملية قيد التنفيذ"},{status:409});}
     const activityPrincipal=await getPrincipalFromRequest(request);if(!activityPrincipal)return Response.json({error:"غير مصرح"},{status:401});
     if(request.headers.get("X-Invoice-Date-Review")==="prepare") {

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { RecoveryEnrollment } from "./recovery-enrollment";
+import { MirrorBackupPanel } from "./mirror-backup-panel";
 import { useI18n } from "../i18n/provider";
 import { translateApiError } from "../i18n/api-errors";
 import { isDeviceInfo, request, type DeviceInfo, type Reply } from "./device-request";
@@ -18,6 +19,10 @@ export function useAccess(enabled:boolean,loginScreen=false){
       if(loginScreen&&response.status==="already_cloud"){enterShop("/");return}
       if(isDeviceInfo(response)){
         setInfo(response);setFailed(false);
+        if(loginScreen&&response.mirrorHeld){
+          const result=await request("resumeRestore",{},controller.signal);
+          if(!controller.signal.aborted)timer=window.setTimeout(()=>void check(),result.error||result.busy?6000:500);
+        }
       }else{
         // Only retry the read. Never fall back to local auth or resend passwords.
         setFailed(true);
@@ -116,7 +121,7 @@ export function useRemoteLogin(info?:DeviceInfo){
   function clear(){stop();setReply({});setConfirming(false)}
   function finish(result:Reply){
     current.current=null;
-    if(result.status==="cloud"||result.status==="mirror"){enterShop("/");return}
+    if(result.status==="cloud"||result.status==="mirror"||result.status==="local"){enterShop("/");return}
     setReply(result);
   }
   async function login(username:string,password:string){
@@ -241,7 +246,10 @@ export function MirrorSync(){
       running=false;
       if(closed||result.disconnected)return;
       if(result.transfer){window.location.replace("/login");return}
-      if(result.requested){
+      if(result.mirrorRestored){window.location.reload();return}
+      if(result.mirrorHeld||result.mirrorRestore){setNotice(result);}
+      else if(result.conversionUnavailable){const info=await request("info");if(info.manager&&!closed)setNotice(result)}
+      else if(result.requested){
         const info=await request("info");
         if(info.manager&&!closed)setNotice(result);
       }else if(result.error==="inventory")setNotice(result);
@@ -252,7 +260,7 @@ export function MirrorSync(){
     void pump();
     return ()=>{closed=true;window.clearTimeout(timer);window.removeEventListener("online",pump)};
   },[]);
-  if(!notice.requested&&!notice.error)return null;
+  if(!notice.requested&&!notice.error&&!notice.mirrorHeld&&!notice.mirrorRestore&&!notice.conversionUnavailable)return null;
   async function confirm(){
     if(!window.confirm(t("سيُجمع مخزون المخازن في رصيد واحد لكل منتج. تبقى الفواتير السابقة في التقارير. بعد التحويل يتوقف التسجيل المحلي نهائيًا ويصبح الإنترنت مطلوبًا. هل تؤكد؟","Les stocks des dépôts seront regroupés par produit. Les anciennes factures resteront dans les rapports. La saisie locale sera définitivement désactivée. Confirmer ?")))return;
     setBusy(true);
@@ -262,7 +270,9 @@ export function MirrorSync(){
     setNotice({requested:true,error:r.error||"retry"});
   }
   return <aside className="license-section" role="status" style={{position:"fixed",insetInlineEnd:18,bottom:18,zIndex:2000,width:380,padding:16,border:"1px solid #bed2cf",background:"white",borderRadius:12,boxShadow:"0 4px 22px #0002"}}>
-    {notice.requested&&<><strong>{t("طلب التحويل إلى تعدد الأجهزة","Demande de passage en ligne")}</strong>
+    {(notice.mirrorHeld||notice.mirrorRestore)&&<p role="alert">{t("طلب استعادة نسخة احتياطية. افتح إعدادات ربط المحل لمراجعتها؛ وإذا كانت الاستعادة معلقة فانتظر التحقق.","Une restauration est demandée. Ouvrez les paramètres du magasin pour la vérifier, ou attendez la confirmation si elle est en cours.")}</p>}
+    {notice.conversionUnavailable&&<p role="status">{t("التحويل الكامل إلى الوضع السحابي غير متاح بعد. تبقى بياناتك المحلية كما هي.","Le transfert complet vers le cloud n’est pas encore disponible. Vos données locales sont conservées.")}</p>}
+    {notice.requested&&!notice.mirrorRestore&&!notice.mirrorHeld&&<><strong>{t("طلب التحويل إلى تعدد الأجهزة","Demande de passage en ligne")}</strong>
       <p>{t("أكمل الفواتير المفتوحة قبل التأكيد. ستسجّل الدخول مجددًا بحساب المتجر.","Terminez vos factures avant de confirmer. Reconnectez-vous avec le compte du magasin.")}</p>
       <button type="button" className="primary" disabled={busy||!!notice.pending} onClick={()=>void confirm()}>{t("مراجعة التحويل","Vérifier le transfert")}</button></>}
     {notice.error&&<p role="alert">{failure(t,notice.error)}</p>}
@@ -293,6 +303,7 @@ function StoreConnection(){
   return <details className="license-section">
     <summary style={{cursor:"pointer"}}>{t("ربط المتجر بحساب المدير","Associer le magasin au responsable")}</summary>
     {linked&&!remote.confirming&&<>
+      <MirrorBackupPanel/>
       <p><bdi>{info.shopName}</bdi> · {t("حركات بانتظار الإرسال","Opérations en attente")} {info.pending}</p>
       <button type="button" className="soft" disabled={busy} onClick={()=>void change("unlink")}>{t("فصل الربط","Dissocier")}</button>
     </>}

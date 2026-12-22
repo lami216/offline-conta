@@ -34,6 +34,9 @@ jobs:
         run: npm audit --audit-level=moderate
       - name: Prepare audited plist compatibility for pinned Windows build tools
         run: node scripts/prepare-plist-compat.mjs
+      - name: Verify mirror backup panel hooks before build
+        run: npx eslint app/login/mirror-backup-panel.tsx
+      - run: npm run lint
       - name: Prove the original clearance defects on isolated synthetic data
         run: node scripts/prove-clearance-baseline.mjs
       - run: npx tsc --noEmit
@@ -53,7 +56,6 @@ jobs:
         run: node --import tsx --test scripts/mobile-backup-ui-smoke.mjs
       - run: npm test
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-      - run: npm run lint
       - run: npm run build
       - run: npm run test:production-legacy
       - name: Verify Mobile 23 restore in the compiled production server

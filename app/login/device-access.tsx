@@ -180,20 +180,29 @@ export function ActivationText({disabled,install}:{disabled:boolean;install:(fil
       await install(file);
     }catch{setInvalid(true)}
   }
-  return <details className="license-section"><summary style={{cursor:"pointer",fontWeight:700}}>{t("لصق نص التفعيل","Coller le code d’activation")}</summary>
+  return <div className="license-section"><strong>{t("لصق نص التفعيل","Coller le code d’activation")}</strong>
     <textarea rows={3} style={{width:"100%",resize:"vertical",marginBlock:8}} dir="ltr" spellCheck={false} autoComplete="off" aria-label={t("نص التفعيل","Code d’activation")} value={code} disabled={disabled} onChange={e=>{setCode(e.target.value);setInvalid(false)}}/>
     <button type="button" className="primary" disabled={disabled||!code.trim()} onClick={()=>void paste()}>{t("تفعيل بالنص","Activer par code")}</button>
     {invalid&&<p role="alert">{t("نص التفعيل غير صالح.","Code invalide.")}</p>}
-  </details>;
+  </div>;
 }
 export function OfflinePanel({back}:{back:()=>void}){
   const t=useLabels(),{locale}=useI18n();
   const [device,setDevice]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const [deviceFailed,setDeviceFailed]=useState(false),[deviceAttempt,setDeviceAttempt]=useState(0);
   useEffect(()=>{
-    let stop=false;
-    void fetch("/api/license/device").then(async r=>r.ok?r.json():Promise.reject()).then(v=>{if(!stop)setDevice(v.deviceId)}).catch(()=>{if(!stop)setDevice("—")});
-    return ()=>{stop=true};
-  },[]);
+    const controller=new AbortController();
+    let active=true;
+    const timer=window.setTimeout(()=>controller.abort(),10000);
+    void fetch("/api/license/device",{method:"POST",headers:{"x-alkarna-activation-ui":"1"},credentials:"same-origin",cache:"no-store",signal:controller.signal})
+      .then(async response=>{
+        if(!response.ok)throw Error();
+        const value=await response.json();
+        if(typeof value.deviceId!=="string"||!/^AKD-(?:[A-F0-9]{4}-){4}[A-F0-9]{4}$/.test(value.deviceId))throw Error();
+        if(active)setDevice(value.deviceId);
+      }).catch(()=>{if(active)setDeviceFailed(true)}).finally(()=>window.clearTimeout(timer));
+    return ()=>{active=false;window.clearTimeout(timer);controller.abort()};
+  },[deviceAttempt]);
   async function install(file:File){
     setBusy(true);setError("");
     try{
@@ -208,8 +217,10 @@ export function OfflinePanel({back}:{back:()=>void}){
   }
   return <>
     <p className="login-title">{t("التفعيل بدون إنترنت","Activation hors ligne")}</p>
-    <label>{t("رقم الجهاز","Identifiant de l’appareil")}<input readOnly dir="ltr" value={device} onFocus={e=>e.target.select()}/></label>
-    <button type="button" className="soft" disabled={!device||device==="—"} onClick={()=>void navigator.clipboard.writeText(device).catch(()=>setError(t("حدّد الرقم وانسخه يدويًا.","Sélectionnez l’identifiant et copiez-le.")))}>{t("نسخ الرقم","Copier l’identifiant")}</button>
+    <label>{t("رقم الجهاز","Identifiant de l’appareil")}<input readOnly dir="ltr" value={device} placeholder={device||deviceFailed?"":t("جارٍ تحميل رقم الجهاز…","Chargement de l’identifiant…")} onFocus={e=>e.target.select()}/></label>
+    {deviceFailed&&<><p role="alert" className="login-error">{t("تعذّر قراءة رقم الجهاز. حاول مجددًا.","Impossible de lire l’identifiant. Réessayez.")}</p>
+      <button type="button" className="soft" onClick={()=>{setDeviceFailed(false);setDeviceAttempt(attempt=>attempt+1)}}>{t("إعادة المحاولة","Réessayer")}</button></>}
+    <button type="button" className="soft" disabled={!device} onClick={()=>void navigator.clipboard.writeText(device).catch(()=>setError(t("حدّد الرقم وانسخه يدويًا.","Sélectionnez l’identifiant et copiez-le.")))}>{t("نسخ الرقم","Copier l’identifiant")}</button>
     <label className="file-button license-upload">{t("رفع ملف الترخيص","Importer la licence")}
       <input type="file" hidden accept=".alkarna-license,.json,.txt" disabled={busy} onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value="";if(file)void install(file)}}/></label>
     <ActivationText disabled={busy} install={install}/>

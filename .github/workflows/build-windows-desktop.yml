@@ -74,15 +74,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $run = gh api 'repos/lami216/offline-conta/actions/runs/50815784326' | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne 'f508e6c33b7ebab62b5267ba218dcee9b521e8c9' -or $run.head_branch -ne 'feat/alkarna-recovery-20261218' -or $run.conclusion -ne 'success') { throw 'Verified prior workflow identity changed' }
-          $artifact = gh api 'repos/lami216/offline-conta/actions/artifacts/17445001346' | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $artifact.id -ne 17445001346 -or $artifact.name -ne 'AlKarna-Windows-x64-954' -or $artifact.expired -or $artifact.workflow_run.id -ne 50815784326 -or $artifact.workflow_run.head_sha -ne 'f508e6c33b7ebab62b5267ba218dcee9b521e8c9' -or $artifact.digest -ne 'sha256:945ed3b96f4caa011e5ff7a405accf7cea45e09656c8cc9e19413a59604b72d3') { throw 'Original previous installer artifact unavailable or not the exact verified archive' }
+          $run = gh api 'repos/lami216/offline-conta/actions/runs/51175533157' | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne '42218905244f1b86e271f6e32d6b64a568a6d863' -or $run.head_branch -ne 'feat/alkarna-recovery-20261218' -or $run.conclusion -ne 'success') { throw 'Verified prior workflow identity changed' }
+          $artifact = gh api 'repos/lami216/offline-conta/actions/artifacts/17596428320' | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $artifact.id -ne 17596428320 -or $artifact.name -ne 'AlKarna-Windows-x64-962' -or $artifact.expired -or $artifact.workflow_run.id -ne 51175533157 -or $artifact.workflow_run.head_sha -ne '42218905244f1b86e271f6e32d6b64a568a6d863' -or $artifact.digest -ne 'sha256:ad71085ace67d71507dad2559863d371f77605fcad2bb0b4ddd54bcda492791d') { throw 'Original previous installer artifact unavailable or not the exact verified archive' }
       - name: Download original previous installer by immutable artifact identity
         uses: actions/download-artifact@v7
         with:
-          artifact-ids: 17445001346
-          run-id: 50815784326
+          artifact-ids: 17596428320
+          run-id: 51175533157
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/previous-alkarna
           merge-multiple: true

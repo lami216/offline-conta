@@ -28,9 +28,10 @@ async function main(){
   try{
     const page=await browser.newPage();
     page.setDefaultTimeout(5000);
-    const url="http://127.0.0.1:3575/",local=[],remote=[],recovery=[],errors=[];
+    const url="http://127.0.0.1:3575/",local=[],remote=[],recovery=[],errors=[],deviceCalls=[],activationInstalls=[];
+    const deviceId="AKD-1234-ABCD-5678-9ABC-DEFA";
     const js=bundle.outputFiles.find(f=>f.path.endsWith(".js")).text;
-    let info={online:true,setup:false,manager:false},answer="wrong",active=false;
+    let info={online:true,setup:false,manager:false},answer="wrong",active=false,deviceUnavailable=false;
     page.on("pageerror",e=>{console.error(e.message);errors.push(e.message)});
     await page.route("**/*",async route=>{
       const req=route.request(),target=new URL(req.url());
@@ -49,7 +50,14 @@ async function main(){
         if(body.action==="info")return reply(info);
         if(body.action==="login"){remote.push(body);return reply({status:"pending",deviceId:"synthetic"},202)}
       }
-      if(target.pathname==="/api/license/device")return reply({deviceId:"example-local"});
+      if(target.pathname==="/api/license/device"){
+        deviceCalls.push({method:req.method(),header:req.headers()["x-alkarna-activation-ui"]});
+        return deviceUnavailable?reply({error:"synthetic failure"},500):reply({deviceId});
+      }
+      if(target.pathname==="/api/license/install"){
+        activationInstalls.push(req.postData());
+        return reply({error:"synthetic unauthorized"},401);
+      }
       if(target.pathname==="/api/recovery"){
         const body=req.postDataJSON();recovery.push(body);
         if(body.action==="info")return reply({offline:true,online:false,active:active?{requestText:"sample",expires:Date.now()+60000}:undefined});
@@ -99,6 +107,34 @@ async function main(){
     assert.equal(await user.inputValue(),"");assert.equal(await pass.inputValue(),"");
     await enter("0000","");
     await page.getByText("التفعيل بدون إنترنت",{exact:true}).waitFor();
+    await page.waitForFunction(value=>document.querySelector('input[readonly]')?.value===value,deviceId);
+    assert.equal(await page.getByLabel("رقم الجهاز",{exact:true}).inputValue(),deviceId);
+    assert.equal(await button("نسخ الرقم").isEnabled(),true);
+    assert.deepEqual(deviceCalls,[{method:"POST",header:"1"}]);
+    assert.equal(await page.getByText("رفع ملف الترخيص",{exact:true}).isVisible(),true);
+    assert.equal(await page.getByLabel("نص التفعيل",{exact:true}).isVisible(),true);
+    assert.equal(await button("تفعيل بالنص").isVisible(),true);
+    await page.getByLabel("نص التفعيل",{exact:true}).fill('{"synthetic":"paste"}');
+    await button("تفعيل بالنص").click();
+    await page.getByRole("alert").waitFor();
+    assert.deepEqual(activationInstalls,['{"synthetic":"paste"}']);
+    await Promise.all([
+      page.waitForResponse(response=>new URL(response.url()).pathname==="/api/license/install"),
+      page.locator('input[type=file]').setInputFiles({name:"synthetic.alkarna-license",mimeType:"application/json",buffer:Buffer.from('{"synthetic":"file"}')})
+    ]);
+    await page.waitForFunction(()=>document.querySelector('input[type=file]')?.disabled===false);
+    assert.deepEqual(activationInstalls,['{"synthetic":"paste"}','{"synthetic":"file"}']);
+    await button("العودة لتسجيل الدخول").click();
+    deviceUnavailable=true;
+    await enter("0000","");
+    await button("إعادة المحاولة").waitFor();
+    assert.equal(await page.getByLabel("رقم الجهاز",{exact:true}).inputValue(),"");
+    assert.equal(await button("نسخ الرقم").isEnabled(),false);
+    deviceUnavailable=false;
+    await button("إعادة المحاولة").click();
+    await page.waitForFunction(value=>document.querySelector('input[readonly]')?.value===value,deviceId);
+    assert.equal(await button("نسخ الرقم").isEnabled(),true);
+    assert.deepEqual(deviceCalls,Array(3).fill({method:"POST",header:"1"}));
     await button("العودة لتسجيل الدخول").click();
     active=true;await enter("0000","synthetic-code");
     await page.locator("input[name=newPassword]").waitFor();

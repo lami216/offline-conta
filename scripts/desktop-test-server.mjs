@@ -210,13 +210,14 @@ const jsonResponse = async (url, init) => {
   let body;
   try { body = text ? JSON.parse(text) : null; }
   catch { body = text; }
-  return {status: response.status, ok: response.ok, body};
+  return {status: response.status, ok: response.ok, body, headers: response.headers};
 };
 const expectJson = (description, response, expectedStatus, predicate) => {
   if (response.status !== expectedStatus || !predicate(response.body)) {
     throw new Error(`${description}: expected status ${expectedStatus}; actual status ${response.status}; actual body ${JSON.stringify(response.body)}`);
   }
 };
+let knownDeviceId;
 const assertUnlicensedState = async ({includeDeviceAndCommand = false} = {}) => {
   const licenseStatus = await jsonResponse(`${origin}/api/license/status`);
   expectJson(`${label} license status`, licenseStatus, 200, (body) => body?.valid === false);
@@ -226,6 +227,7 @@ const assertUnlicensedState = async ({includeDeviceAndCommand = false} = {}) => 
   if (includeDeviceAndCommand) {
     const device = await jsonResponse(`${origin}/api/license/device`);
     expectJson(`${label} license device`, device, 200, (body) => /^AKD-(?:[A-F0-9]{4}-){4}[A-F0-9]{4}$/.test(body?.deviceId));
+    knownDeviceId = device.body.deviceId;
     console.log(`${label} device code: ${device.body.deviceId}`);
   }
 
@@ -240,6 +242,21 @@ const assertUnlicensedState = async ({includeDeviceAndCommand = false} = {}) => 
   }
 };
 
+const assertPreLoginActivation = async () => {
+  const path = `${origin}/api/license/device`;
+  const headers = {Origin: origin, Host: `127.0.0.1:${port}`, 'x-alkarna-activation-ui': '1'};
+  const authenticatedRead = await jsonResponse(path);
+  expectJson(`${label} configured owner requires login for settings device GET`, authenticatedRead, 401, (body) => !body?.deviceId);
+  const activationRead = await jsonResponse(path, {method:'POST', headers});
+  expectJson(`${label} configured owner pre-login activation ID`, activationRead, 200, (body) => Object.keys(body).length===1&&body.deviceId===knownDeviceId);
+  if (activationRead.headers.get('cache-control')!=='no-store'||activationRead.headers.has('set-cookie')) throw new Error(`${label} unsafe pre-login activation response headers`);
+  const externalRead = await jsonResponse(path, {method:'POST', headers:{...headers, Origin:'http://external.invalid'}});
+  expectJson(`${label} rejects external activation ID request`, externalRead, 403, (body) => !body?.deviceId);
+  const install = await jsonResponse(`${origin}/api/license/install`, {method:'POST',headers:{...headers,'content-type':'application/json'},body:'{}'});
+  expectJson(`${label} configured owner still must sign in to install license`, install, 401, (body) => !body?.license);
+  console.log(`${label} configured owner pre-login activation ID, loopback guard and installation authorization: passed`);
+};
+
 try {
   start(); await wait();
   console.log(`${label} /api/health: 200`);
@@ -247,6 +264,23 @@ try {
   await stop(); start(); await wait();
   await assertUnlicensedState();
   console.log(`${label} restart zero-user direct mode: passed`);
+  // Reproduce a configured local owner in the smoke test's isolated profile only.
+  // Stop the tested server before seeding its real SQLite database.
+  await stop();
+  const seed = spawnSync(runtime.electronExecutable, ['-e', `
+    const assert=require('node:assert/strict'),path=require('node:path');
+    const runtimeRequire=require('node:module').createRequire(path.join(process.argv[1],'server.js'));
+    const db=new (runtimeRequire('better-sqlite3'))(process.argv[2],{fileMustExist:true});
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM users').get().count,0);
+      const owner={id:'owner',username:'Synthetic owner',usernameNormalized:'synthetic owner',name:'Synthetic owner',isActive:true,owner:true,permissions:[]};
+      db.prepare('INSERT INTO users(record_key,data_json) VALUES (?,?)').run(owner.id,JSON.stringify(owner));
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM users').get().count,1);
+    } finally{db.close()}
+  `,root,env.ALKARNA_DATABASE_PATH],{cwd:root,env,stdio:'inherit',windowsHide:true,timeout:30000});
+  if(seed.error||seed.status!==0)throw new Error(`${label} synthetic owner fixture failed: ${seed.error?.message??seed.status}`);
+  start(); await wait();
+  await assertPreLoginActivation();
   console.log(`${packaged ? 'packaged' : 'staged'} desktop server smoke passed`);
 } finally { await stop(); await removeSmokeDirectory(directory, 'alkarna-packaged-server-'); }
 } finally {

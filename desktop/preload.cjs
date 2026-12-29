@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('alkarnaPrinting', {
   getSettings: () => ipcRenderer.invoke('alkarna:printing:get-settings'),
   saveSettings: settings => ipcRenderer.invoke('alkarna:printing:set-settings', settings),
   print: options => ipcRenderer.invoke('alkarna:printing:print', options),
+  test: options => ipcRenderer.invoke('alkarna:printing:test', options),
   pdf: options => ipcRenderer.invoke('alkarna:printing:pdf', options),
   saveExport: options => ipcRenderer.invoke('alkarna:export:save', options),
 });

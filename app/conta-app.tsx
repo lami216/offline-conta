@@ -81,6 +81,9 @@ import {
   type InvoiceBrandingSettings,
 } from "./domain";
 import { invoiceFontFamilies } from "../lib/invoice-branding";
+import { InvoiceIdentityFields, InvoicePaymentFields, invoiceHeaderGroupsAreValid } from "./invoice-header-settings";
+import { normalizeInvoicePaymentGroups, resolveInvoiceBrandingNames, invoicePaymentMethodLabels } from "./invoice-header";
+import { PAYMENT_ICON_DATA_URIS } from "./payment-icon-data";
 import { defaultCurrencySettings, normalizeCurrencyCode, setDisplayCurrencyCode } from "../lib/currency-core";
 import { APP_LOGO_ALT, APP_LOGO_PATH, APP_NAME, APP_TAGLINE } from "../lib/app-brand";
 import { calculatePartyFinancialSummaries, partyAggregateMetrics, partyTradeMetrics } from "./party-metrics";
@@ -116,7 +119,7 @@ import { isOpeningStockCorrectionDocument, isOpeningStockDocument, isProductArch
 import { clearStockOperationDraft } from "./stock-operation-draft";
 import { adjustmentActualQuantity, canUseCapability, documentProductQuantityEffect } from "./transaction-ui";
 import { createXlsx, type ExcelSheet } from "./xlsx-export";
-import { DEFAULT_PRINT_SETTINGS, PRINT_PROFILES, desktopPrintingAvailable, listPrinters, loadPrintSettings, printPreparedDocument, printPreparedReport, printPreparedWorkspace, saveExcelFile, savePreparedDocumentPdf, savePreparedReportPdf, savePreparedWorkspacePdf, savePrintSettings, type PrintProfile, type PrintSettings, type PrinterInfo } from "./printing";
+import { DEFAULT_PRINT_SETTINGS, INVOICE_PRINT_TARGETS, PRINT_PROFILES, desktopPrintingAvailable, listPrinters, loadPrintSettings, printErrorMessage, printPreparedDocument, printPreparedReport, printPreparedWorkspace, saveExcelFile, savePreparedDocumentPdf, savePreparedReportPdf, savePreparedWorkspacePdf, testPreparedDocument, type PrintProfile, type PrintSettings, type PrinterInfo } from "./printing";
 
 type View =
   | "pos"
@@ -291,6 +294,49 @@ function PermissionNavItem({allowed,active,onClick,className="",children}:{allow
   return <button disabled={!allowed} aria-disabled={!allowed?"true":undefined} title={!allowed?tr(NO_ACCESS_TITLE):undefined} className={`${className}${allowed&&active?`${className?" ":""}active`:""}`} onClick={onClick}>{children}</button>;
 }
 
+function useInvoicePrintQueue(data:BootstrapData|null,notify:(message:string)=>void) {
+  const {locale}=useI18n();
+  const [queue,setQueue]=useState<Array<{requestId:number;documentId:string}>>([]),[job,setJob]=useState<{requestId:number;record:DocumentRecord;snapshot:BootstrapData}|null>(null);
+  const sequence=useRef(0);
+  const requestPrint=useCallback((documentId:string)=>{const requestId=++sequence.current;setQueue(current=>[...current,{requestId,documentId}])},[]);
+  const pending=queue[0];
+  const printFailureNotice=useEffectEvent((reason:unknown)=>notify((locale==="ar"?"تم حفظ الفاتورة. ":"La facture a été enregistrée. ")+printErrorMessage(locale,reason)));
+  const fetchAutoPrintRecord=useEffectEvent(async(request:{requestId:number;documentId:string},signal:AbortSignal)=>{
+    if(!data)throw new Error("print-target-not-ready");
+    // Bootstrap has a bounded number of records: a backdated save may be absent.
+    // Fetch the exact committed ID, never the first unrelated history row.
+    const result=await readApiResponse(await fetch("/api/history?resource=documents&id="+encodeURIComponent(request.documentId)+"&pageSize=1",{cache:"no-store",signal,headers:cloudHeaders(data.cloud)})) as {rows:DocumentRecord[]};
+    const record=result.rows.find(item=>item.id===request.documentId&&item.status==="posted"&&(item.kind==="sale"||item.kind==="purchase"));
+    if(!record)throw new Error("print-target-not-ready");
+    return {requestId:request.requestId,record,snapshot:data};
+  });
+  useEffect(()=>{
+    if(!pending)return;
+    const controller=new AbortController();
+    void fetchAutoPrintRecord(pending,controller.signal).then(prepared=>{
+      if(!controller.signal.aborted)setJob(prepared);
+    }).catch(reason=>{
+      if(controller.signal.aborted)return;
+      printFailureNotice(reason);
+      setQueue(current=>current.filter(item=>item.requestId!==pending.requestId));
+    });
+    return()=>controller.abort();
+  },[pending]);
+  useEffect(()=>{
+    if(!job)return;
+    // The immutable committed job remains mounted while printing, independent
+    // of bootstrap refreshes, and the queue retains every successful save.
+    let disposed=false;
+    const timer=window.setTimeout(()=>{void(async()=>{
+      try{await printPreparedDocument(await loadPrintSettings(),true,INVOICE_PRINT_TARGETS.auto)}
+      catch(reason){if(!disposed)printFailureNotice(reason)}
+      finally{if(!disposed){setJob(null);setQueue(current=>current.filter(item=>item.requestId!==job.requestId))}}
+    })()},0);
+    return()=>{disposed=true;window.clearTimeout(timer)};
+  },[job]);
+  return {requestPrint,portal:job?<PrintableDocument document={job.record} data={job.snapshot} printKey="auto"/>:null};
+}
+
 export default function ContaApp({onlineShop}:{onlineShop?:string}={}){return <ConfirmationProvider><ContaAppContent onlineShop={onlineShop}/></ConfirmationProvider>}
 function ContaAppContent({onlineShop}:{onlineShop?:string}) {
   useHoverEnterActivation();
@@ -324,11 +370,11 @@ function ContaAppContent({onlineShop}:{onlineShop?:string}) {
     [inventoryProductSourceRequest, setInventoryProductSourceRequest] = useState<string | null>(null),
     [bankSourceRequest, setBankSourceRequest] = useState<BankSourceRequest | null>(null),
     [reportSourceRequest, setReportSourceRequest] = useState<{reportType:ReportType;period:CommittedPeriod}|null>(null),
-    [autoPrintId, setAutoPrintId] = useState<string | null>(null),
     [partyDetail, setPartyDetail] = useState<Party | null>(null),
     [adjustmentPrefill, setAdjustmentPrefill] = useState<AdjustmentPrefill | null>(null);
   const today = useShopClock(data.dayCutoff);
   const activeEditorGuard = useRef<ActiveEditorGuard | null>(null);
+  const {requestPrint,portal:invoicePrintPortal}=useInvoicePrintQueue(data,setNotice);
   const inFlightCommands = useRef(new Map<string, Promise<unknown>>());
   const [savingCommands, setSavingCommands] = useState(0);
   const confirmAction=useAppConfirm();
@@ -569,17 +615,6 @@ function ContaAppContent({onlineShop}:{onlineShop?:string}) {
     if(!productId)return;
     if(await navigate("warehouses"))setInventoryProductSourceRequest(productId);
   };
-  useEffect(() => {
-    if (!autoPrintId || !data.documents.some(document => document.id === autoPrintId)) return;
-    let cancelled=false;
-    const timer=window.setTimeout(()=>{void (async()=>{
-      try { await printPreparedDocument(await loadPrintSettings(), true); }
-      catch { if(!cancelled)setNotice(locale==="ar"?"تم حفظ الفاتورة، لكن تعذرت طباعتها.":"La facture a été enregistrée, mais l’impression a échoué."); }
-      finally { if(!cancelled)setAutoPrintId(null); }
-    })()},80);
-    return()=>{cancelled=true;window.clearTimeout(timer)};
-  }, [autoPrintId, data.documents, locale]);
-  const autoPrintDocument=autoPrintId?data.documents.find(document=>document.id===autoPrintId)??null:null;
   const listedPartyType = view === "customers" ? "customer" : view === "suppliers" ? "supplier" : view === "traders" ? "trader" : null;
   if(!loading&&licenseStatus&&!licenseStatus.valid)return <div className="unlicensed-shell" dir={dir}><div className="unlicensed-session"><button className="language-switch soft" type="button" onClick={()=>setLocale(locale==="ar"?"fr":"ar")}><Globe/>{locale==="ar"?"Français":"العربية"}</button><form action="/api/auth/logout" method="post"><button className="soft" type="submit"><LogOut/>  {tr("خروج")}</button></form></div><SupportLicensePage initialStatus={licenseStatus} onActivated={()=>reload({blocking:true})}/></div>;
   return (
@@ -623,7 +658,7 @@ function ContaAppContent({onlineShop}:{onlineShop?:string}) {
         </div>
       </aside>
       <main>
-        {autoPrintDocument && <PrintableDocument document={autoPrintDocument} data={data} />}
+        {invoicePrintPortal}
         <header className="page-bar">
           <button className="icon mobile" onClick={() => setMenu(true)}>
             <Menu />
@@ -652,10 +687,10 @@ function ContaAppContent({onlineShop}:{onlineShop?:string}) {
           ) : (
             <>
               {view === "pos" && (
-                <Pos data={data} run={run} openDoc={openDoc} editRequest={saleEditRequest} clearEditRequest={() => setSaleEditRequest(null)} requestPrint={setAutoPrintId} openStockAdjustment={openStockAdjustment} registerEditorGuard={registerEditorGuard} prepareEditorReplacement={prepareEditorReplacement} />
+                <Pos data={data} run={run} openDoc={openDoc} editRequest={saleEditRequest} clearEditRequest={() => setSaleEditRequest(null)} requestPrint={requestPrint} openStockAdjustment={openStockAdjustment} registerEditorGuard={registerEditorGuard} prepareEditorReplacement={prepareEditorReplacement} />
               )}{" "}
               {view === "purchases" && (
-                <Purchases data={data} run={run} openDoc={openDoc} editRequest={purchaseEditRequest} clearEditRequest={() => setPurchaseEditRequest(null)} requestPrint={setAutoPrintId} registerEditorGuard={registerEditorGuard} prepareEditorReplacement={prepareEditorReplacement} />
+                <Purchases data={data} run={run} openDoc={openDoc} editRequest={purchaseEditRequest} clearEditRequest={() => setPurchaseEditRequest(null)} requestPrint={requestPrint} registerEditorGuard={registerEditorGuard} prepareEditorReplacement={prepareEditorReplacement} />
               )}{" "}
               {view === "expenses" && (
                 <Expenses data={data} run={run} openDoc={openDoc} editRequest={expenseEditRequest} clearEditRequest={() => setExpenseEditRequest(null)} registerEditorGuard={registerEditorGuard} canEdit={can("expenses.edit")} canDelete={can("expenses.delete")} />
@@ -746,13 +781,15 @@ function GeneralSettings({data,reload}:{data:BootstrapData;reload:(options?:{blo
   const savedCutoff=data.dayCutoff??"00:00",dayCutoff=cutoffDraft??savedCutoff;
   const cutoffDirty=canSetCutoff&&dayCutoff!==savedCutoff;
   const brandingDirty=JSON.stringify(branding)!==JSON.stringify(data.branding),dirty=brandingDirty||cutoffDirty;
+  const paymentGroupsValid=invoiceHeaderGroupsAreValid(branding.paymentGroups);
+  const updateBranding=(patch:Partial<InvoiceBrandingSettings>)=>setBranding(current=>({...current,...patch}));
   const persistCurrency=async(next:BootstrapData["currency"])=>{setCurrency(next);setDisplayCurrencyCode(next.code);setCurrencySaving(true);setNotice("");try{const response=await readApiResponse(await fetch("/api/settings/currency",{method:"PUT",headers:{"content-type":"application/json",...cloudHeaders(data.cloud)},body:JSON.stringify(next)})) as {currency:BootstrapData["currency"]};setCurrency(response.currency);setDisplayCurrencyCode(response.currency.code);setNotice(t("تم حفظ العملة"));await reload({blocking:false});return true}catch(error){setCurrency(data.currency);setDisplayCurrencyCode(data.currency.code);setNotice(error instanceof Error?translateApiError(locale,error.message):t("تعذر حفظ العملة"));return false}finally{setCurrencySaving(false)}};
   const addCurrency=async()=>{const code=normalizeCurrencyCode(newCurrencyCode);if(!code){setNotice(t("رمز العملة يجب أن يتكون من 3 أحرف إنجليزية"));return}const next={code,availableCodes:currency.availableCodes.includes(code)?currency.availableCodes:[...currency.availableCodes,code]};if(await persistCurrency(next))setNewCurrencyCode("")};
   const chooseLogo=async(file:File|null)=>{if(!file)return;setNotice("");try{const storeLogoDataUrl=await prepareInvoiceLogo(file);setBranding(current=>({...current,storeLogoDataUrl}))}catch(error){const code=error instanceof Error?error.message:"logo-format";setNotice(locale==="ar"?(code==="logo-size"?"صورة الشعار كبيرة جدًا. اختر صورة أصغر.":"صيغة الشعار غير مدعومة. استخدم PNG أو JPG أو WebP."):(code==="logo-size"?"Le logo est trop volumineux. Choisissez une image plus petite.":"Format de logo non pris en charge. Utilisez PNG, JPG ou WebP."))}};
   const save=async()=>{
     setSaving(true);setNotice("");
     try{
-      if(canBrand&&brandingDirty)await readApiResponse(await fetch("/api/settings/branding",{method:"PUT",headers:{"content-type":"application/json",...cloudHeaders(data.cloud)},body:JSON.stringify(branding)}));
+      if(canBrand&&brandingDirty){const response=await readApiResponse(await fetch("/api/settings/branding",{method:"PUT",headers:{"content-type":"application/json",...cloudHeaders(data.cloud)},body:JSON.stringify(branding)})) as {branding:InvoiceBrandingSettings};setBranding(response.branding);}
       if(cutoffDirty){
         const response=await sendAccountingCommand(JSON.stringify({type:"day-cutoff.update",dayCutoff}),undefined,data.cloud);
         if(!response)throw new Error(t("تعذر الحفظ"));
@@ -765,7 +802,7 @@ function GeneralSettings({data,reload}:{data:BootstrapData;reload:(options?:{blo
     finally{setSaving(false)}
   };
   return <div className="general-settings">
-    <FramedSection title={t("بيانات النشاط")}><div className="business-settings-fields"><label>{t("اسم المحل")}<input required maxLength={80} disabled={!canBrand} value={branding.storeName} onChange={e=>setBranding({...branding,storeName:e.target.value})}/></label><label>{locale==="ar"?"أرقام الهواتف":"Numéros de téléphone"}<input maxLength={80} disabled={!canBrand} value={branding.storePhone} placeholder={locale==="ar"?"مثال: 49823328 / 46991122":"Ex. : 49823328 / 46991122"} onChange={e=>setBranding({...branding,storePhone:e.target.value})}/><small className="business-field-hint">{locale==="ar"?"تظهر بجانب اسم المحل على الفاتورة":"Ils apparaissent à côté du nom du magasin sur la facture"}</small></label><label className="business-address">{t("العنوان")}<input maxLength={160} disabled={!canBrand} value={branding.storeAddress} onChange={e=>setBranding({...branding,storeAddress:e.target.value})}/></label><label>{t("رقم السجل التجاري")}<input maxLength={60} disabled={!canBrand} value={branding.registrationNumber} onChange={e=>setBranding({...branding,registrationNumber:e.target.value})}/></label><label>{t("الرقم الضريبي")}<input maxLength={60} disabled={!canBrand} value={branding.taxNumber} onChange={e=>setBranding({...branding,taxNumber:e.target.value})}/></label></div></FramedSection>
+    <FramedSection title={locale==="ar"?"معلومات النشاط":"Informations du commerce"}><InvoiceIdentityFields branding={branding} onChange={updateBranding} disabled={!canBrand||saving} locale={locale}/></FramedSection>
     {canSetCutoff&&<FramedSection title={t("settings.dayCutoff")} className="day-cutoff-settings">
       <div className="day-cutoff-row">
         <input type="time" dir="ltr" step={60} required value={dayCutoff} disabled={saving}
@@ -775,10 +812,11 @@ function GeneralSettings({data,reload}:{data:BootstrapData;reload:(options?:{blo
       </div>
     </FramedSection>}
     <FramedSection title={t("العملة")} className="currency-settings"><div className="branding-fields"><label>{t("العملة الافتراضية")}<select disabled={!canBrand||currencySaving} value={currency.code} onChange={event=>void persistCurrency({...currency,code:event.target.value})}>{currency.availableCodes.map(code=><option key={code} value={code}>{code}</option>)}</select></label><div><label htmlFor="new-currency-code">{t("إضافة عملة جديدة")}</label><div className="admin-actions"><input id="new-currency-code" inputMode="text" autoCapitalize="characters" maxLength={3} disabled={!canBrand||currencySaving} value={newCurrencyCode} placeholder="USD" aria-label={t("رمز العملة")} onChange={event=>setNewCurrencyCode(event.target.value.toUpperCase().replace(/[^A-Z]/g,"").slice(0,3))} onKeyDown={event=>{if(event.key==="Enter"&&newCurrencyCode.length===3){event.preventDefault();void addCurrency()}}}/><button type="button" className="soft" disabled={!canBrand||currencySaving||newCurrencyCode.length!==3} onClick={()=>void addCurrency()}>{t("إضافة واختيار")}</button></div></div></div><small className="business-field-hint">{t("currency.displayOnlyHint")}</small></FramedSection>
-    <FramedSection title={t("هوية المستندات")} className="branding-settings"><div className="branding-logo-setting"><div className="branding-logo-swatch">{branding.storeLogoDataUrl?<img src={branding.storeLogoDataUrl} alt=""/>:<span>{locale==="ar"?"لا يوجد شعار":"Aucun logo"}</span>}</div><div className="branding-logo-actions"><strong>{locale==="ar"?"شعار الفاتورة":"Logo de la facture"}</strong><small>{locale==="ar"?"يظهر داخل مربع صغير بجانب اسم المحل":"Affiché dans un petit carré à côté du nom du magasin"}</small><div><label className="file-button branding-logo-upload">{locale==="ar"?"رفع صورة":"Choisir une image"}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={!canBrand} onChange={event=>{const file=event.currentTarget.files?.[0]??null;event.currentTarget.value="";void chooseLogo(file)}}/></label>{branding.storeLogoDataUrl&&<button className="soft" type="button" disabled={!canBrand} onClick={()=>setBranding(current=>({...current,storeLogoDataUrl:""}))}>{locale==="ar"?"إزالة الصورة":"Supprimer l’image"}</button>}</div></div></div><div className="branding-fields"><label>{t("نوع الخط")}<select value={branding.nameFont} disabled={!canBrand} onChange={e=>setBranding({...branding,nameFont:e.target.value as typeof branding.nameFont})}><option value="tahoma">{t("Tahoma — تاهوما")}</option><option value="arial">{t("Arial — أريال")}</option><option value="segoe-ui">Segoe UI</option><option value="times-new-roman">Times New Roman</option></select></label><label>{t("حجم اسم المحل")}<input type="number" min="16" max="32" value={branding.nameFontSize} disabled={!canBrand} onChange={e=>setBranding({...branding,nameFontSize:Number(e.target.value)})}/></label><label>{t("سماكة الخط")}<select value={branding.nameFontWeight} disabled={!canBrand} onChange={e=>setBranding({...branding,nameFontWeight:Number(e.target.value) as 400|600|800})}><option value="400">{t("عادي")}</option><option value="600">{t("متوسط")}</option><option value="800">{t("عريض")}</option></select></label></div><div className="branding-preview"><strong style={{fontFamily:invoiceFontFamilies[branding.nameFont],fontSize:`${branding.nameFontSize}pt`,fontWeight:branding.nameFontWeight}}>{branding.storeName||t("اسم المحل")}</strong><b>{t("فاتورة بيع")}</b><span>{t("رقم 000")}</span></div></FramedSection>
+    <FramedSection title={t("هوية المستندات")} className="branding-settings"><div className="branding-logo-setting"><div className="branding-logo-swatch">{branding.storeLogoDataUrl?<img src={branding.storeLogoDataUrl} alt=""/>:<span>{locale==="ar"?"لا يوجد شعار":"Aucun logo"}</span>}</div><div className="branding-logo-actions"><strong>{locale==="ar"?"شعار الفاتورة":"Logo de la facture"}</strong><small>{locale==="ar"?"يظهر في الوسط بين الاسمين في فاتورة A4":"Centré entre les deux noms sur la facture A4"}</small><div><label className="file-button branding-logo-upload">{locale==="ar"?"رفع صورة":"Choisir une image"}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={!canBrand} onChange={event=>{const file=event.currentTarget.files?.[0]??null;event.currentTarget.value="";void chooseLogo(file)}}/></label>{branding.storeLogoDataUrl&&<button className="soft" type="button" disabled={!canBrand} onClick={()=>setBranding(current=>({...current,storeLogoDataUrl:""}))}>{locale==="ar"?"إزالة الصورة":"Supprimer l’image"}</button>}</div></div></div><div className="branding-fields"><label>{t("نوع الخط")}<select value={branding.nameFont} disabled={!canBrand} onChange={e=>setBranding({...branding,nameFont:e.target.value as typeof branding.nameFont})}><option value="tahoma">{t("Tahoma — تاهوما")}</option><option value="arial">{t("Arial — أريال")}</option><option value="segoe-ui">Segoe UI</option><option value="times-new-roman">Times New Roman</option></select></label><label>{t("حجم اسم المحل")}<input type="number" min="16" max="32" value={branding.nameFontSize} disabled={!canBrand} onChange={e=>setBranding({...branding,nameFontSize:Number(e.target.value)})}/></label><label>{t("سماكة الخط")}<select value={branding.nameFontWeight} disabled={!canBrand} onChange={e=>setBranding({...branding,nameFontWeight:Number(e.target.value) as 400|600|800})}><option value="400">{t("عادي")}</option><option value="600">{t("متوسط")}</option><option value="800">{t("عريض")}</option></select></label></div></FramedSection>
+    <FramedSection title={locale==="ar"?"أرقام وسائل الدفع على الفاتورة":"Numéros de paiement sur la facture"}><InvoicePaymentFields branding={branding} onChange={updateBranding} disabled={!canBrand||saving} locale={locale}/></FramedSection>
     <FramedSection title={t("معلومات المستند")} className="document-info-settings"><label>{t("ملاحظة التذييل")}<textarea maxLength={160} disabled={!canBrand} value={branding.footerNote} onChange={e=>setBranding({...branding,footerNote:e.target.value})}/></label></FramedSection>
     <PrintSettingsPanel branding={branding}/>
-    {(canBrand||canSetCutoff)&&<button className="primary settings-save" disabled={saving||!dirty||(brandingDirty&&!branding.storeName.trim())||(cutoffDirty&&!dayCutoff)} onClick={()=>void save()}>{saving?t("جاري الحفظ…"):t("حفظ الإعدادات")}</button>}{notice&&<div className={(notice===t("تم حفظ الإعدادات")||notice===t("تم حفظ العملة"))?"success":"error"}>{notice}</div>}
+    {(canBrand||canSetCutoff)&&<button className="primary settings-save" disabled={saving||!dirty||(brandingDirty&&(!branding.storeName.trim()||!paymentGroupsValid))||(cutoffDirty&&!dayCutoff)} onClick={()=>void save()}>{saving?t("جاري الحفظ…"):t("حفظ الإعدادات")}</button>}{notice&&<div className={(notice===t("تم حفظ الإعدادات")||notice===t("تم حفظ العملة"))?"success":"error"}>{notice}</div>}
   </div>;
 }
 
@@ -786,31 +824,36 @@ function GeneralSettings({data,reload}:{data:BootstrapData;reload:(options?:{blo
 function PrintSettingsPanel({branding}:{branding:InvoiceBrandingSettings}) {
   const {locale}=useI18n();
   const copy=locale==="ar"?{
-    title:"إعدادات الطباعة",printer:"الطابعة الافتراضية",windows:"طابعة Windows الافتراضية",format:"تنسيق الفاتورة",
-    a4:"A4",thermal80:"حرارية 80 مم",thermal58:"حرارية 58 مم",save:"حفظ إعدادات الطباعة",saving:"جاري الحفظ…",
-    test:"طباعة تجريبية",testing:"جاري فتح الطباعة…",saved:"تم حفظ إعدادات الطباعة",loadError:"تعذر تحميل إعدادات الطباعة",
-    printError:"تعذرت الطباعة التجريبية",missing:"الطابعة المحفوظة غير متاحة حاليًا",desktopOnly:"اختيار الطابعة وحفظها متاحان في تطبيق سطح المكتب.",
-    testInvoice:"فاتورة تجريبية",product:"المنتج",qty:"الكمية",price:"السعر",total:"الإجمالي",payment:"طريقة الدفع",cash:"نقدي",direct:"بيع مباشر"
+    title:"إعدادات الطباعة",printer:"طابعة الفواتير",windows:"طابعة Windows الافتراضية",format:"تنسيق الفاتورة",
+    a4:"A4",thermal80:"حرارية 80 مم",thermal58:"حرارية 58 مم",refresh:"تحديث الطابعات",
+    test:"طباعة تجريبية وحفظ الطابعة",testing:"جاري إرسال الاختبار…",saved:"أُرسلت الفاتورة التجريبية وحُفظت إعدادات الطابعة.",loadError:"تعذر تحميل إعدادات الطباعة",
+    missing:"الطابعة المختارة غير متاحة حاليًا",desktopOnly:"اختيار الطابعة وحفظها متاحان في تطبيق سطح المكتب.",unconfigured:"اختر الطابعة ثم اطبع فاتورة تجريبية لاعتمادها.",virtual:"هذه طابعة افتراضية تتطلب نافذة حفظ؛ اختر طابعة فعلية.",noDevices:"لم يتم العثور على طابعات Windows.",configured:"الطابعة المعتمدة",changed:"الإعدادات الجديدة لا تُعتمد إلا بعد نجاح الاختبار.",hint:"تستخدم الفاتورة التجريبية بيانات الهوية الحالية دون تسجيل حركة مالية أو حفظ بيانات المحل.",
+    testInvoice:"فاتورة تجريبية — غير محاسبية",product:"المنتج",qty:"الكمية",price:"السعر",total:"الإجمالي",payment:"طريقة الدفع",cash:"نقدي",direct:"بيع مباشر"
   }:{
-    title:"Paramètres d’impression",printer:"Imprimante par défaut",windows:"Imprimante Windows par défaut",format:"Format de facture",
-    a4:"A4",thermal80:"Thermique 80 mm",thermal58:"Thermique 58 mm",save:"Enregistrer l’impression",saving:"Enregistrement…",
-    test:"Impression test",testing:"Ouverture de l’impression…",saved:"Paramètres d’impression enregistrés",loadError:"Impossible de charger les paramètres d’impression",
-    printError:"Échec de l’impression test",missing:"L’imprimante enregistrée n’est pas disponible actuellement",desktopOnly:"Le choix et l’enregistrement de l’imprimante sont disponibles dans l’application de bureau.",
-    testInvoice:"Facture test",product:"Produit",qty:"Qté",price:"Prix",total:"Total",payment:"Paiement",cash:"Espèces",direct:"Vente directe"
+    title:"Paramètres d’impression",printer:"Imprimante des factures",windows:"Imprimante Windows par défaut",format:"Format de facture",
+    a4:"A4",thermal80:"Thermique 80 mm",thermal58:"Thermique 58 mm",refresh:"Actualiser les imprimantes",
+    test:"Tester et enregistrer l’imprimante",testing:"Envoi du test…",saved:"La facture test a été envoyée et les paramètres enregistrés.",loadError:"Impossible de charger les paramètres d’impression",
+    missing:"L’imprimante sélectionnée n’est pas disponible actuellement",desktopOnly:"Le choix et l’enregistrement de l’imprimante sont disponibles dans l’application de bureau.",unconfigured:"Choisissez l’imprimante puis validez-la avec une impression test.",virtual:"Cette imprimante virtuelle nécessite une boîte de dialogue. Choisissez une imprimante physique.",noDevices:"Aucune imprimante Windows trouvée.",configured:"Imprimante validée",changed:"Les nouveaux paramètres seront enregistrés après un test réussi.",hint:"La facture test utilise les informations d’en-tête actuelles sans enregistrer de transaction ni les données du magasin.",
+    testInvoice:"Facture test — non comptable",product:"Produit",qty:"Qté",price:"Prix",total:"Total",payment:"Paiement",cash:"Espèces",direct:"Vente directe"
   };
-  const [printers,setPrinters]=useState<PrinterInfo[]>([]),[settings,setSettings]=useState<PrintSettings>(DEFAULT_PRINT_SETTINGS),[busy,setBusy]=useState(""),[message,setMessage]=useState(""),[testMounted,setTestMounted]=useState(false);
-  useEffect(()=>{let active=true;void Promise.all([loadPrintSettings(),listPrinters()]).then(([saved,found])=>{if(!active)return;setSettings(saved);setPrinters(found.slice().sort((a,b)=>Number(Boolean(b.isDefault))-Number(Boolean(a.isDefault))||a.displayName.localeCompare(b.displayName)))}).catch(()=>{if(active)setMessage(copy.loadError)});return()=>{active=false}},[copy.loadError]);
-  const defaultPrinter=printers.find(printer=>printer.isDefault),missing=!!settings.deviceName&&!printers.some(printer=>printer.name===settings.deviceName),desktop=desktopPrintingAvailable();
+  const [printers,setPrinters]=useState<PrinterInfo[]>([]),[settings,setSettings]=useState<PrintSettings>(DEFAULT_PRINT_SETTINGS),[savedSettings,setSavedSettings]=useState<PrintSettings>(DEFAULT_PRINT_SETTINGS),[busy,setBusy]=useState(""),[message,setMessage]=useState(""),[testJob,setTestJob]=useState<{sample:OfficialPresentation;branding:InvoiceBrandingSettings}|null>(null),[loadingPrinters,setLoadingPrinters]=useState(true);
+  const testRunning=useRef(false);
+  const sortPrinters=(found:PrinterInfo[])=>found.slice().sort((a,b)=>Number(Boolean(b.isDefault))-Number(Boolean(a.isDefault))||a.displayName.localeCompare(b.displayName));
+  useEffect(()=>{let active=true;void Promise.all([loadPrintSettings(),listPrinters()]).then(([saved,found])=>{if(!active)return;setSettings(saved);setSavedSettings(saved);setPrinters(sortPrinters(found))}).catch(()=>{if(active)setMessage(copy.loadError)}).finally(()=>{if(active)setLoadingPrinters(false)});return()=>{active=false}},[copy.loadError]);
+  const defaultPrinter=printers.find(printer=>printer.isDefault),selectedPrinter=settings.deviceName?printers.find(printer=>printer.name===settings.deviceName):defaultPrinter,missing=!!settings.deviceName&&!selectedPrinter,desktop=desktopPrintingAvailable();
+  const changed=settings.deviceName!==savedSettings.deviceName||settings.profile!==savedSettings.profile;
   const names:Record<PrintProfile,string>={a4:copy.a4,thermal80:copy.thermal80,thermal58:copy.thermal58};
-  const sample:OfficialPresentation={title:copy.testInvoice,meta:[["#","000"],["05/09/2026","12:00"],[locale==="ar"?"العميل":"Client",copy.direct],[copy.payment,copy.cash]],columns:["#",copy.product,copy.qty,copy.price,copy.total],rows:[["1",locale==="ar"?"منتج تجريبي":"Produit test","2",money(500),money(1000)],["2",locale==="ar"?"منتج آخر":"Autre produit","1",money(750),money(750)]],totals:[[copy.total,money(1750)]],tone:"neutral"};
-  const save=async()=>{if(!desktop)return;setBusy("save");setMessage("");try{const saved=await savePrintSettings(settings);setSettings(saved);setMessage(copy.saved)}catch{setMessage(copy.loadError)}finally{setBusy("")}};
-  const test=async()=>{setBusy("test");setMessage("");setTestMounted(true);await new Promise<void>(resolve=>window.requestAnimationFrame(()=>window.requestAnimationFrame(()=>resolve())));try{await printPreparedDocument(settings,false)}catch{setMessage(copy.printError)}finally{setTestMounted(false);setBusy("")}};
+  const sample:OfficialPresentation={title:copy.testInvoice,meta:[["#","TEST-000"],[tr("التاريخ"),formatDateTime(new Date().toISOString())],[locale==="ar"?"العميل":"Client",copy.direct],[copy.payment,copy.cash]],columns:["#",copy.product,copy.qty,copy.price,copy.total],rows:[["1",locale==="ar"?"منتج تجريبي":"Produit test","2",money(500),money(1000)],["2",locale==="ar"?"منتج آخر":"Autre produit","1",money(750),money(750)]],totals:[[copy.total,money(1750)]],tone:"neutral"};
+  const refresh=async()=>{setBusy("refresh");setMessage("");try{setPrinters(sortPrinters(await listPrinters()))}catch{setMessage(copy.loadError)}finally{setBusy("")}};
+  const test=async()=>{if(!desktop||!selectedPrinter||selectedPrinter.requiresDialog||testRunning.current)return;testRunning.current=true;const tested={...settings,deviceName:selectedPrinter.name};setBusy("test");setMessage("");setTestJob({sample,branding:{...branding}});try{const saved=await testPreparedDocument(tested);setSettings(saved);setSavedSettings(saved);setMessage(copy.saved)}catch(reason){setMessage(printErrorMessage(locale,reason))}finally{setTestJob(null);testRunning.current=false;setBusy("")}};
   return <FramedSection title={copy.title} className="print-settings-panel">
-    <div className="print-settings-row"><label>{copy.printer}<select disabled={!desktop||busy!==""} value={settings.deviceName??""} onChange={event=>setSettings(current=>({...current,deviceName:event.target.value||null}))}><option value="">{copy.windows}{defaultPrinter?` — ${defaultPrinter.displayName}`:""}</option>{missing&&<option value={settings.deviceName??""}>{settings.deviceName}</option>}{printers.map(printer=><option key={printer.name} value={printer.name}>{printer.displayName}{printer.isDefault?" ✓":""}</option>)}</select></label><span className={`print-device-state${missing?" warning":""}`}>{!desktop?copy.desktopOnly:missing?copy.missing:""}</span></div>
+    <div className="print-settings-row"><label>{copy.printer}<select disabled={!desktop||busy!==""||loadingPrinters} value={settings.deviceName??""} onChange={event=>{setMessage("");setSettings(current=>({...current,deviceName:event.target.value||null}))}}><option value="" disabled={!defaultPrinter||defaultPrinter.requiresDialog}>{copy.windows}{defaultPrinter?` — ${defaultPrinter.displayName}`:""}</option>{missing&&<option value={settings.deviceName??""}>{settings.deviceName}</option>}{printers.map(printer=><option key={printer.name} value={printer.name} disabled={printer.requiresDialog}>{printer.displayName}{printer.isDefault?" ✓":""}</option>)}</select></label><button type="button" className="soft" disabled={!desktop||busy!==""||loadingPrinters} onClick={()=>void refresh()}><RefreshCw/>{copy.refresh}</button></div>
+    <div className={`print-device-state${missing||!selectedPrinter||selectedPrinter.requiresDialog?" warning":""}`} role="status">{!desktop?copy.desktopOnly:missing?copy.missing:loadingPrinters?"":!printers.length?copy.noDevices:selectedPrinter?.requiresDialog?copy.virtual:!savedSettings.deviceName?copy.unconfigured:changed?copy.changed:`${copy.configured} : ${printers.find(printer=>printer.name===savedSettings.deviceName)?.displayName??savedSettings.deviceName}`}</div>
     <strong>{copy.format}</strong>
-    <div className="print-profile-grid">{PRINT_PROFILES.map(profile=><button type="button" key={profile} className="print-profile-card" aria-pressed={settings.profile===profile} onClick={()=>setSettings(current=>({...current,profile}))}><div className={`print-profile-preview profile-${profile}`}><OfficialRecordSheet presentation={sample} branding={branding}/></div><strong>{names[profile]}</strong></button>)}</div>
-    <div className="print-settings-actions"><button type="button" className="primary" disabled={!desktop||busy!==""} onClick={()=>void save()}>{busy==="save"?copy.saving:copy.save}</button><button type="button" className="soft" disabled={busy!==""} onClick={()=>void test()}><Printer/>{busy==="test"?copy.testing:copy.test}</button>{message&&<span className={`print-settings-message ${message===copy.saved?"success":"error"}`}>{message}</span>}</div>
-    {testMounted&&createPortal(<div className="document-print-portal"><OfficialRecordSheet presentation={sample} branding={branding}/></div>,document.body)}
+    <div className="print-profile-grid">{PRINT_PROFILES.map(profile=><button type="button" key={profile} className="print-profile-card" disabled={busy!==""} aria-pressed={settings.profile===profile} onClick={()=>{setMessage("");setSettings(current=>({...current,profile}))}}><div className={`print-profile-preview profile-${profile}`}><OfficialRecordSheet presentation={sample} branding={branding}/></div><strong>{names[profile]}</strong></button>)}</div>
+    <small className="business-field-hint">{copy.hint}</small>
+    <div className="print-settings-actions"><button type="button" className="primary" disabled={!desktop||!selectedPrinter||selectedPrinter.requiresDialog||loadingPrinters||busy!==""} onClick={()=>void test()}><Printer/>{busy==="test"?copy.testing:copy.test}</button>{message&&<span role="status" className={`print-settings-message ${message===copy.saved?"success":"error"}`}>{message}</span>}</div>
+    {testJob&&createPortal(<div className="document-print-portal" data-invoice-print="test" dir={locale==="ar"?"rtl":"ltr"}><OfficialRecordSheet presentation={testJob.sample} branding={testJob.branding}/></div>,document.body)}
   </FramedSection>;
 }
 
@@ -1482,8 +1525,8 @@ function handleModalKeyboard(event:ReactKeyboardEvent<HTMLDivElement>,close:()=>
 type OutputChoice="printer"|"pdf"|"excel";
 function exportFileBase(title:string){return `${title.replace(/[<>:"/\\|?*]/g," ").replace(/\s+/g," ").trim()||"export"}-${localBusinessDay()}`}
 function presentationExcelSheets(presentation:OfficialPresentation,branding:InvoiceBrandingSettings):ExcelSheet[]{const rows:Array<Array<string|number>>=[[branding.storeName],[presentation.title],[],[tr("البيان"),tr("القيمة")],...presentation.meta.map(([label,value])=>[label,value])];if(presentation.columns?.length){rows.push([],presentation.columns,...(presentation.rows??[]))}if(presentation.totals?.length)rows.push([],[tr("المجموع"),""],...presentation.totals.map(([label,value])=>[label,value]));return[{name:presentation.title,rows}]}
-function OutputChoiceDialog({title,busy,close,onChoose}:{title:string;busy:boolean;close:()=>void;onChoose:(choice:OutputChoice)=>void|Promise<void>}){
-  return createPortal(<div className="modal-overlay output-choice-overlay" role="dialog" aria-modal="true" aria-label={tr("خيارات الإخراج")} onKeyDown={event=>handleModalKeyboard(event,close)}><div className="modal-card output-choice-dialog"><div className="output-choice-head"><div><small>{tr("خيارات الإخراج")}</small><h2>{title}</h2></div><button type="button" className="icon" disabled={busy} aria-label={tr("إغلاق")} onClick={close}><X/></button></div><div className="output-choice-grid"><button type="button" className="output-choice-card primary-choice" disabled={busy} autoFocus onClick={()=>void onChoose("printer")}><Printer/><span><strong>{tr("الطباعة بالطابعة")}</strong><small>{tr("استخدام الطابعة وإعدادات الطباعة الحالية")}</small></span></button><button type="button" className="output-choice-card" disabled={busy} onClick={()=>void onChoose("pdf")}><span className="output-choice-file-icon">PDF</span><span><strong>{tr("حفظ PDF")}</strong><small>{tr("إنشاء ملف PDF مباشرة دون طابعة")}</small></span></button><button type="button" className="output-choice-card" disabled={busy} onClick={()=>void onChoose("excel")}><span className="output-choice-file-icon">XLSX</span><span><strong>{tr("تصدير Excel")}</strong><small>{tr("إنشاء ملف Excel قابل للفرز والتحليل")}</small></span></button></div>{busy&&<div className="output-choice-busy">{tr("جاري تجهيز الملف…")}</div>}</div></div>,document.body)
+function OutputChoiceDialog({title,busy,close,onChoose,showPrinter=true}:{title:string;busy:boolean;close:()=>void;onChoose:(choice:OutputChoice)=>void|Promise<void>;showPrinter?:boolean}){
+  return createPortal(<div className="modal-overlay output-choice-overlay" role="dialog" aria-modal="true" aria-label={tr("خيارات الإخراج")} onKeyDown={event=>handleModalKeyboard(event,close)}><div className="modal-card output-choice-dialog"><div className="output-choice-head"><div><small>{tr("خيارات الإخراج")}</small><h2>{title}</h2></div><button type="button" className="icon" disabled={busy} aria-label={tr("إغلاق")} onClick={close}><X/></button></div><div className="output-choice-grid">{showPrinter&&<button type="button" className="output-choice-card primary-choice" disabled={busy} autoFocus onClick={()=>void onChoose("printer")}><Printer/><span><strong>{tr("الطباعة بالطابعة")}</strong><small>{tr("استخدام الطابعة وإعدادات الطباعة الحالية")}</small></span></button>}<button type="button" className="output-choice-card" disabled={busy} autoFocus={!showPrinter} onClick={()=>void onChoose("pdf")}><span className="output-choice-file-icon">PDF</span><span><strong>{tr("حفظ PDF")}</strong><small>{tr("إنشاء ملف PDF مباشرة دون طابعة")}</small></span></button><button type="button" className="output-choice-card" disabled={busy} onClick={()=>void onChoose("excel")}><span className="output-choice-file-icon">XLSX</span><span><strong>{tr("تصدير Excel")}</strong><small>{tr("إنشاء ملف Excel قابل للفرز والتحليل")}</small></span></button></div>{busy&&<div className="output-choice-busy">{tr("جاري تجهيز الملف…")}</div>}</div></div>,document.body)
 }
 function SummaryBreakdownDialog({detail,close,openSource}:{detail:SummaryBreakdown;close:()=>void;openSource?:(target:SummarySourceTarget)=>void}){
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -1521,8 +1564,8 @@ function buildFinancialPresentation(detail:FinancialDetail):OfficialPresentation
 function isFinancialBalanceCorrection(kind?:string){return kind==="opening-balance"||kind==="opening-balance-correction"||kind==="balance-correction"}
 function FinancialOperationDetail({detail,close,branding}:{detail:FinancialDetail;close:()=>void;branding:InvoiceBrandingSettings}){
   const presentation=buildFinancialPresentation(detail),tone:MoneyTone=detail.kind==="manual-deposit"?"positive":detail.kind==="manual-withdrawal"?"negative":"neutral",{locale}=useI18n(),[outputOpen,setOutputOpen]=useState(false),[outputBusy,setOutputBusy]=useState(false);
-  const runOutput=async(choice:OutputChoice)=>{if(outputBusy)return;setOutputOpen(false);setOutputBusy(true);try{const base=exportFileBase(presentation.title);if(choice==="printer")await printPreparedDocument(await loadPrintSettings(),false);else if(choice==="pdf"){const saved=await savePreparedDocumentPdf(await loadPrintSettings(),base);if(!saved.ok&&!saved.canceled)throw new Error(saved.error||"pdf-export-failed")}else{const saved=await saveExcelFile(base,createXlsx(presentationExcelSheets(presentation,branding)));if(!saved.ok&&!saved.canceled)throw new Error(saved.error||"xlsx-export-failed")}}catch{showTransientNotice(locale==="ar"?"تعذر تجهيز الإخراج.":"Échec de la préparation de l’export.")}finally{setOutputBusy(false)}};
-  return createPortal(<div className="modal-overlay" role="dialog" aria-modal="true"><div className="official-document-viewer">{outputOpen&&<OutputChoiceDialog title={presentation.title} busy={outputBusy} close={()=>setOutputOpen(false)} onChoose={runOutput}/>}<section className="official-document-layout"><div className="official-document-toolbar"><button className="back" onClick={close}>{tr("← العودة")}</button><button className="soft" disabled={outputBusy} onClick={()=>setOutputOpen(true)}><Printer/>  {tr("طباعة")}</button></div><div className="official-document-scroll financial-operation-detail no-print"><dl><dt>{tr("المرجع")}</dt><dd>{detail.reference}</dd><dt>{tr("التاريخ")}</dt><dd>{formatOperationDateTime(detail)}</dd>{detail.account&&<><dt>{tr("الحساب")}</dt><dd>{detail.account}</dd></>}{detail.from&&<><dt>{tr("من الحساب")}</dt><dd>{detail.from}</dd></>}{detail.to&&<><dt>{tr("إلى الحساب")}</dt><dd>{detail.to}</dd></>}<dt>{tr("المبلغ")}</dt><dd><MoneyValue value={detail.amount} tone={tone}/></dd>{detail.balanceBefore!=null&&<><dt>{tr("الرصيد قبل")}</dt><dd><MoneyValue value={detail.balanceBefore}/></dd></>}{detail.balanceAfter!=null&&<><dt>{tr("الرصيد بعد")}</dt><dd><MoneyValue value={detail.balanceAfter}/></dd></>}{detail.balanceBefore!=null&&detail.balanceAfter!=null&&<><dt>{tr("مقدار التصحيح")}</dt><dd><MoneyValue value={detail.balanceAfter-detail.balanceBefore} tone={(detail.balanceAfter-detail.balanceBefore)>0?"positive":(detail.balanceAfter-detail.balanceBefore)<0?"negative":"neutral"}/></dd></>}{detail.note&&<><dt>{tr(isFinancialBalanceCorrection(detail.kind)?"السبب":"البيان")}</dt><dd className="movement-statement-note">{detail.note}</dd></>}</dl></div>{createPortal(<div className="document-print-portal"><OfficialRecordSheet presentation={presentation} branding={branding}/></div>,document.body)}</section></div></div>,document.body)
+  const runOutput=async(choice:OutputChoice)=>{if(outputBusy)return;setOutputOpen(false);setOutputBusy(true);try{const base=exportFileBase(presentation.title);if(choice==="printer")await printPreparedDocument(await loadPrintSettings(),false,INVOICE_PRINT_TARGETS.financial);else if(choice==="pdf"){const saved=await savePreparedDocumentPdf(await loadPrintSettings(),base,INVOICE_PRINT_TARGETS.financial);if(!saved.ok&&!saved.canceled)throw new Error(saved.error||"pdf-export-failed")}else{const saved=await saveExcelFile(base,createXlsx(presentationExcelSheets(presentation,branding)));if(!saved.ok&&!saved.canceled)throw new Error(saved.error||"xlsx-export-failed")}}catch{showTransientNotice(locale==="ar"?"تعذر تجهيز الإخراج.":"Échec de la préparation de l’export.")}finally{setOutputBusy(false)}};
+  return createPortal(<div className="modal-overlay" role="dialog" aria-modal="true"><div className="official-document-viewer">{outputOpen&&<OutputChoiceDialog title={presentation.title} busy={outputBusy} close={()=>setOutputOpen(false)} onChoose={runOutput}/>}<section className="official-document-layout"><div className="official-document-toolbar"><button className="back" onClick={close}>{tr("← العودة")}</button><button className="soft" disabled={outputBusy} onClick={()=>setOutputOpen(true)}><Printer/>  {tr("طباعة")}</button></div><div className="official-document-scroll financial-operation-detail no-print"><dl><dt>{tr("المرجع")}</dt><dd>{detail.reference}</dd><dt>{tr("التاريخ")}</dt><dd>{formatOperationDateTime(detail)}</dd>{detail.account&&<><dt>{tr("الحساب")}</dt><dd>{detail.account}</dd></>}{detail.from&&<><dt>{tr("من الحساب")}</dt><dd>{detail.from}</dd></>}{detail.to&&<><dt>{tr("إلى الحساب")}</dt><dd>{detail.to}</dd></>}<dt>{tr("المبلغ")}</dt><dd><MoneyValue value={detail.amount} tone={tone}/></dd>{detail.balanceBefore!=null&&<><dt>{tr("الرصيد قبل")}</dt><dd><MoneyValue value={detail.balanceBefore}/></dd></>}{detail.balanceAfter!=null&&<><dt>{tr("الرصيد بعد")}</dt><dd><MoneyValue value={detail.balanceAfter}/></dd></>}{detail.balanceBefore!=null&&detail.balanceAfter!=null&&<><dt>{tr("مقدار التصحيح")}</dt><dd><MoneyValue value={detail.balanceAfter-detail.balanceBefore} tone={(detail.balanceAfter-detail.balanceBefore)>0?"positive":(detail.balanceAfter-detail.balanceBefore)<0?"negative":"neutral"}/></dd></>}{detail.note&&<><dt>{tr(isFinancialBalanceCorrection(detail.kind)?"السبب":"البيان")}</dt><dd className="movement-statement-note">{detail.note}</dd></>}</dl></div>{createPortal(<div className="document-print-portal" data-invoice-print="financial" dir={locale==="ar"?"rtl":"ltr"}><OfficialRecordSheet presentation={presentation} branding={branding}/></div>,document.body)}</section></div></div>,document.body)
 }
 function Banks({ data, run, openDoc, openSource, tab, sourceRequest, clearSourceRequest, registerEditorGuard, prepareEditorReplacement }: { data: BootstrapData; run: RunCommand; openDoc:(id:string)=>void; openSource:(target:SummarySourceTarget)=>void; tab:BankTab; sourceRequest:BankSourceRequest|null; clearSourceRequest:()=>void; registerEditorGuard:RegisterEditorGuard; prepareEditorReplacement:()=>Promise<boolean> }) {
   const {locale}=useI18n(),confirmAction=useAppConfirm();
@@ -2826,13 +2869,66 @@ function buildDocumentBodyPresentation(record:DocumentRecord,data:BootstrapData)
  if(record.kind==="expense")return{title:tr("سند مصروف"),meta:[...common,[tr("عنوان المصروف"),record.title||tr("مصروف")],[tr("فئة المصروف"),record.expenseCategoryName||tr("بدون فئة")],[tr("وسيلة الدفع"),payment]],totals:[[tr("المبلغ"),money(record.total)]],tone:"negative"};
  return{title:record.kind==="offset"?tr("سند مقاصة"):record.kind==="settlement"?tr("تسوية حساب"):tr(kindLabels[record.kind]),meta:[...common,[tr("الطرف"),record.partyName||"—"],[tr("البيان"),movementStatement(record,record.title||"—")]],totals:record.total?[[tr("المبلغ"),money(record.total)]]:undefined};
 }
-function OfficialRecordSheet({presentation,branding}:{presentation:OfficialPresentation;branding:InvoiceBrandingSettings}){const {t}=useI18n(),style={fontFamily:invoiceFontFamilies[branding.nameFont],fontSize:`${branding.nameFontSize}pt`,fontWeight:branding.nameFontWeight} as CSSProperties,businessLine=branding.storeAddress.trim(),registrationLine=[branding.registrationNumber&&`${t("رقم السجل التجاري")}: ${branding.registrationNumber}`,branding.taxNumber&&`${t("الرقم الضريبي")}: ${branding.taxNumber}`].filter(Boolean).join(" · ");return <article className="official-record-sheet"><header className="official-record-header"><div className="official-record-brand">{branding.storeLogoDataUrl&&<img className="official-record-logo" src={branding.storeLogoDataUrl} alt=""/>}<div className="official-record-brand-copy"><div className="official-record-name-line"><strong style={style}>{branding.storeName}</strong>{branding.storePhone&&<span className="official-brand-phone" dir="ltr">{branding.storePhone}</span>}</div>{businessLine&&<span className="official-business-meta">{businessLine}</span>}</div></div>{registrationLine&&<span className="official-business-meta">{registrationLine}</span>}<h1>{presentation.title}</h1><span>{presentation.meta.slice(0,2).map(x=>x[1]).join(" · ")}</span></header><div className="official-record-meta">{presentation.meta.slice(2).map(([label,value])=><span key={label} className={label===tr("ملاحظة")||label===tr("البيان")?"official-record-meta-note":undefined}><small>{label}</small><b>{value}</b></span>)}</div>{presentation.columns&&<div className="official-record-table-wrap"><table className="official-record-table"><thead><tr>{presentation.columns.map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{presentation.rows?.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j} data-label={presentation.columns?.[j]??""} title={presentation.columns?.[j]===tr("المنتج")&&typeof v==="string"?v:undefined}>{v}</td>)}</tr>)}</tbody></table></div>}{presentation.totals&&<div className={`official-record-totals ${presentation.tone??"neutral"}`}>{presentation.totals.map(([label,value])=><span key={label}><small>{label}</small><strong>{value}</strong></span>)}</div>}<footer>{branding.footerNote&&<span>{branding.footerNote}</span>}<small>{t("تم إنشاء هذا المستند بواسطة")} {APP_NAME}</small></footer></article>}
-function PrintableDocument({document:record,data}:{document:DocumentRecord;data:BootstrapData}){return createPortal(<div className="document-print-portal"><OfficialRecordSheet presentation={buildDocumentPresentation(record,data)} branding={data.branding}/></div>,window.document.body)}
+function OfficialRecordSheet({presentation,branding}:{presentation:OfficialPresentation;branding:InvoiceBrandingSettings}){
+  const {locale,t}=useI18n();
+  const style={fontFamily:invoiceFontFamilies[branding.nameFont],fontSize:`${branding.nameFontSize}pt`,"--invoice-name-size":`${branding.nameFontSize}pt`,fontWeight:branding.nameFontWeight} as CSSProperties;
+  const names=resolveInvoiceBrandingNames(branding);
+  const primaryName=(locale==="ar"?names.ar||names.fr:names.fr||names.ar)||APP_NAME;
+  const paymentGroups=normalizeInvoicePaymentGroups(branding.paymentGroups);
+  const storePhone=branding.storePhone.trim(),storeAddress=branding.storeAddress.trim(),phoneLines=storePhone.split(/[/;؛،,\n]+/u).map(part=>part.trim()).filter(Boolean);
+  const isInvoiceTitle=presentation.title===t("فاتورة بيع")||presentation.title===t("فاتورة شراء");
+  const headerMeta=presentation.meta.slice(0,2).map(([label,value],i)=>[i===0&&(isInvoiceTitle||label==="#")?t("رقم الفاتورة"):label,value] as [string,string]);
+  return <article className="official-record-sheet">
+    <header className="official-record-header invoice-header-v2">
+      <div className="invoice-header-a4">
+        <div className="invoice-header-languages" dir="ltr">
+          <div className="invoice-header-language invoice-header-fr" lang="fr" dir="ltr">
+            {names.fr&&<strong style={style}>{names.fr}</strong>}
+            {branding.storeDetailsFr?.trim()&&<div className="invoice-header-details">{branding.storeDetailsFr}</div>}
+          </div>
+          <div className="invoice-header-center">
+            {branding.storeLogoDataUrl&&<img className="invoice-header-logo" src={branding.storeLogoDataUrl} alt=""/>}
+            {phoneLines.length>0&&<div className="invoice-header-phone" dir="ltr">{phoneLines.map((line,index)=><div key={index}>{line}</div>)}</div>}
+          </div>
+          <div className="invoice-header-language invoice-header-ar" lang="ar" dir="rtl">
+            {names.ar&&<strong style={style}>{names.ar}</strong>}
+            {branding.storeDetailsAr?.trim()&&<div className="invoice-header-details">{branding.storeDetailsAr}</div>}
+          </div>
+        </div>
+        {storeAddress&&<div className="invoice-header-address" dir="auto">{storeAddress}</div>}
+        {(branding.registrationNumber||branding.taxNumber)&&<div className="invoice-header-registration">
+          {branding.registrationNumber&&<div>{t("رقم السجل التجاري")}: <bdi dir="auto">{branding.registrationNumber}</bdi></div>}
+          {branding.taxNumber&&<div>{t("الرقم الضريبي")}: <bdi dir="auto">{branding.taxNumber}</bdi></div>}
+        </div>}
+        {paymentGroups.length>0&&<div className="invoice-payment-groups" dir="ltr">
+          {paymentGroups.map(group=><div className="invoice-payment-group" key={group.number}>
+            <div className="invoice-payment-icons">{group.methods.map(method=><img className="invoice-payment-icon" key={method} src={PAYMENT_ICON_DATA_URIS[method]} alt={invoicePaymentMethodLabels[method][locale]}/>)}</div>
+            <div className="invoice-payment-number" dir="ltr">{group.number}</div>
+          </div>)}
+        </div>}
+      </div>
+      <div className="invoice-header-thermal">
+        <strong className="invoice-thermal-store-name" style={style} dir="auto">{primaryName}</strong>
+        {phoneLines.length>0&&<div className="invoice-header-phone" dir="ltr">{phoneLines.map((line,index)=><div key={index}>{line}</div>)}</div>}
+      </div>
+    </header>
+    <section className="official-record-identity invoice-document-identity">
+      <h1>{presentation.title}</h1>
+      <dl className="official-record-reference">{headerMeta.map(([label,value],i)=><div key={i}><dt>{label}</dt><dd><bdi dir="auto">{value}</bdi></dd></div>)}</dl>
+    </section>
+    {presentation.meta.length>2&&<div className="official-record-meta">{presentation.meta.slice(2).map(([label,value],i)=><span key={i} className={label===tr("ملاحظة")||label===tr("البيان")?"official-record-meta-note":undefined}><small>{label}</small><b><bdi dir="auto">{value}</bdi></b></span>)}</div>}
+    {presentation.columns&&<div className="official-record-table-wrap"><table className="official-record-table"><thead><tr>{presentation.columns.map((c,i)=><th key={i}>{c}</th>)}</tr></thead><tbody>{presentation.rows?.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j} data-label={presentation.columns?.[j]??""} title={presentation.columns?.[j]===tr("المنتج")&&typeof v==="string"?v:undefined}><bdi dir="auto">{v}</bdi></td>)}</tr>)}</tbody></table></div>}
+    {presentation.totals&&<div className={`official-record-totals ${presentation.tone??"neutral"}`}>{presentation.totals.map(([label,value],i)=><span key={i}><small>{label}</small><strong><bdi dir="auto">{value}</bdi></strong></span>)}</div>}
+    <footer>{branding.footerNote.trim()&&<span>{branding.footerNote}</span>}<small>{t("تم إنشاء هذا المستند بواسطة")} {APP_NAME}</small></footer>
+  </article>
+}
+function PrintableDocument({document:record,data,printKey}:{document:DocumentRecord;data:BootstrapData;printKey:"auto"|"detail"}){const {locale}=useI18n();return createPortal(<div className="document-print-portal" data-invoice-print={printKey} dir={locale==="ar"?"rtl":"ltr"}><OfficialRecordSheet presentation={buildDocumentPresentation(record,data)} branding={data.branding}/></div>,window.document.body)}
 function DocumentDetail({document,data,close,onEdit,onVoid,onSource,openLinked}:{document:DocumentRecord;data:BootstrapData;close:()=>void;onEdit?: () => void;onVoid?: () => void;onSource?: () => void;openLinked?: (id:string) => void}){
  const {locale}=useI18n(),sourceUnavailable=document.employeeId&&!data.employees?.some(employee=>employee.id===document.employeeId)?tr("حساب العامل محذوف — السجل محفوظ للقراءة فقط"):document.status==="voided"?tr("المستند ملغى — المصدر غير متاح"):document.legacyKey?tr("سجل تاريخي — المصدر غير متاح"):"",[outputOpen,setOutputOpen]=useState(false),[outputBusy,setOutputBusy]=useState(false),presentation=buildDocumentPresentation(document,data);
- const runOutput=async(choice:OutputChoice)=>{if(outputBusy)return;setOutputOpen(false);setOutputBusy(true);try{const base=exportFileBase(`${presentation.title}-${displayDocumentNumber(document)}`);if(choice==="printer")await printPreparedDocument(await loadPrintSettings(),false);else if(choice==="pdf"){const saved=await savePreparedDocumentPdf(await loadPrintSettings(),base);if(!saved.ok&&!saved.canceled)throw new Error(saved.error||"pdf-export-failed")}else{const saved=await saveExcelFile(base,createXlsx(presentationExcelSheets(presentation,data.branding)));if(!saved.ok&&!saved.canceled)throw new Error(saved.error||"xlsx-export-failed")}}catch{showTransientNotice(locale==="ar"?"تعذر تجهيز الإخراج.":"Échec de la préparation de l’export.")}finally{setOutputBusy(false)}};
+ const outputRunning=useRef(false);
+ const runOutput=async(choice:OutputChoice)=>{if(outputRunning.current)return;outputRunning.current=true;setOutputOpen(false);setOutputBusy(true);try{const base=exportFileBase(`${presentation.title}-${displayDocumentNumber(document)}`);if(choice==="printer")await printPreparedDocument(await loadPrintSettings(),true,INVOICE_PRINT_TARGETS.detail);else if(choice==="pdf"){const saved=await savePreparedDocumentPdf(await loadPrintSettings(),base,INVOICE_PRINT_TARGETS.detail);if(!saved.ok&&!saved.canceled)throw new Error(saved.error||"pdf-export-failed")}else{const saved=await saveExcelFile(base,createXlsx(presentationExcelSheets(presentation,data.branding)));if(!saved.ok&&!saved.canceled)throw new Error(saved.error||"xlsx-export-failed")}}catch(reason){showTransientNotice(choice==="printer"?printErrorMessage(locale,reason):locale==="ar"?"تعذر تجهيز الإخراج.":"Échec de la préparation de l’export.")}finally{outputRunning.current=false;setOutputBusy(false)}};
  function download(){const p=presentation,content=[`${p.title} ${displayDocumentNumber(document)}`,...p.meta.map(x=>`${x[0]}: ${x[1]}`),...(p.rows??[]).map(x=>x.join(" | ")),...(p.totals??[]).map(x=>`${x[0]}: ${x[1]}`)].join("\n"),a=window.document.createElement("a");a.href=URL.createObjectURL(new Blob([content],{type:"text/plain;charset=utf-8"}));a.download=`${displayDocumentNumber(document)}.txt`;a.click();URL.revokeObjectURL(a.href)}
- return <section className="official-document-layout">{outputOpen&&<OutputChoiceDialog title={presentation.title} busy={outputBusy} close={()=>setOutputOpen(false)} onChoose={runOutput}/>}<div className="official-document-toolbar"><button className="back" onClick={close}>{tr("← العودة")}</button>{onEdit && (<button className="primary" onClick={onEdit}><PencilLine />  {tr("تعديل الفاتورة")}</button>)}{onVoid&&<button type="button" className="danger" onClick={onVoid}>{tr("legacyParty.deleteOldTransaction")}</button>}{onSource&&!onEdit&&(sourceUnavailable?<button type="button" className="soft" disabled title={sourceUnavailable}>{sourceUnavailable}</button>:<button className="primary" onClick={onSource}>{tr("الانتقال إلى المصدر")}</button>)}<button className="soft" disabled={outputBusy} onClick={()=>setOutputOpen(true)}><Printer/>  {tr("طباعة")}</button><button className="soft" onClick={download}>{tr("تنزيل")}</button></div><div className="official-document-scroll"><OfficialRecordSheet presentation={presentation} branding={data.branding}/><Linked document={document} data={data} openDoc={openLinked}/></div><PrintableDocument document={document} data={data}/></section>
+ return <section className="official-document-layout" data-document-output-busy={outputBusy?"true":undefined} onKeyDown={event=>{if(outputRunning.current&&event.key==="Escape"){event.stopPropagation();event.preventDefault()}}}>{outputOpen&&<OutputChoiceDialog title={presentation.title} busy={outputBusy} showPrinter={false} close={()=>setOutputOpen(false)} onChoose={runOutput}/>}<div className="official-document-toolbar"><button className="back" disabled={outputBusy} onClick={close}>{tr("← العودة")}</button>{onEdit && (<button className="primary" disabled={outputBusy} onClick={onEdit}><PencilLine />  {tr("تعديل الفاتورة")}</button>)}{onVoid&&<button type="button" className="danger" disabled={outputBusy} onClick={onVoid}>{tr("legacyParty.deleteOldTransaction")}</button>}{onSource&&!onEdit&&(sourceUnavailable?<button type="button" className="soft" disabled title={sourceUnavailable}>{sourceUnavailable}</button>:<button className="primary" disabled={outputBusy} onClick={onSource}>{tr("الانتقال إلى المصدر")}</button>)}<button type="button" className="soft" data-invoice-output="print" disabled={outputBusy} onClick={()=>void runOutput("printer")}><Printer/>  {tr("طباعة")}</button><button type="button" className="soft" data-invoice-output="export" disabled={outputBusy} onClick={()=>setOutputOpen(true)}>PDF / Excel</button><button className="soft" disabled={outputBusy} onClick={download}>{tr("تنزيل")}</button></div><div className="official-document-scroll"><OfficialRecordSheet presentation={presentation} branding={data.branding}/><Linked document={document} data={data} openDoc={outputBusy?undefined:openLinked}/></div><PrintableDocument document={document} data={data} printKey="detail"/></section>
 }
 function Linked({
   document,

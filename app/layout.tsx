@@ -6,6 +6,7 @@ import { direction, LOCALE_COOKIE, normalizeLocale } from "./i18n/locale";
 import "./globals.css";
 import "./locale-layout.css";
 import "./printing.css";
+import "./invoice-header-settings.css";
 import "./payroll-reports.css";
 import "./party-compact.css";
 import "./expense-category-manager.css";

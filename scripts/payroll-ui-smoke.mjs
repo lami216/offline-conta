@@ -110,7 +110,7 @@ async function main() {
     import{createRoot}from"react-dom/client";
     import EmployeesPage from "./app/employees-page";
     import ActivityReport from "./app/activity-report";
-    import{Parties,PartyPage,Reports,Expenses,Pos,Purchases,Warehouses,Products,Adjustment,Records,Banks,DocumentDetail,OutputChoiceDialog}from"./app/conta-app";
+    import{Parties,PartyPage,Reports,Expenses,Pos,Purchases,Warehouses,Products,Adjustment,Records,Banks,DocumentDetail,OutputChoiceDialog,GeneralSettings,useInvoicePrintQueue}from"./app/conta-app";
     import{LocaleProvider,useI18n}from"./app/i18n/provider";
     import{ConfirmationProvider,useAppConfirm}from"./app/app-confirm";
     import{requestEditorReplacement}from"./app/editor-replacement";
@@ -121,10 +121,12 @@ async function main() {
       const[data,setData]=useState(null),[sourceId,setSourceId]=useState(${JSON.stringify(employeeId)}),[view,setView]=useState("employees");
       const[selectedPartyId,setSelectedPartyId]=useState(null),[expenseEditId,setExpenseEditId]=useState(null),[statementPreviewId,setStatementPreviewId]=useState(null),editorGuard=useRef(null),pending=useRef(false);
       const{setLocale}=useI18n(),confirmAction=useAppConfirm();
+      const printQueue=useInvoicePrintQueue(data,message=>{window.__smokePrintNotice=message});
       const register=useCallback(guard=>{editorGuard.current=guard},[]);
       const prepare=()=>requestEditorReplacement({hasPendingCommands:()=>pending.current,getGuard:()=>editorGuard.current,confirmDiscard:()=>confirmAction({message:tr("لديك تعديلات غير محفوظة. هل تريد تجاهلها والانتقال؟")}),onPending:()=>{window.__smokePendingBlocked=true}});
       const refresh=async()=>{const response=await fetch("/api/bootstrap"),value=await response.json();if(!response.ok)throw new Error(value.error||"Bootstrap failed");setData(value)};
       useEffect(()=>{void refresh().catch(error=>{window.__smokeError=error.stack;console.error(error)})},[]);
+      useEffect(()=>{const receive=event=>{window.__smokePrintNotice=event.detail};window.addEventListener("alkarna:notice",receive);return()=>window.removeEventListener("alkarna:notice",receive)},[]);
       useEffect(()=>{
         window.__smokeSetView=async next=>{if(!await prepare())return false;await refresh();setStatementPreviewId(null);setView(next);document.getElementById("root").className="app-shell section-"+(next.startsWith("bank-")?"banks":["party-ledger","expense-report","overview","stock-report","financial-report","sales-report","activity-report"].includes(next)?"reports":next==="party-detail"?"customers":next==="sale"?"pos":next==="purchase"?"purchases":next);return true};
         window.__smokeSetLocale=setLocale;
@@ -146,7 +148,8 @@ async function main() {
       if(!data)return <p>Loading</p>;
       const openDoc=id=>{window.__openedPayrollDocument=id;if(window.__smokeNotesReadMode)setStatementPreviewId(id)};
       const statementDocument=data.documents.find(row=>row.id===statementPreviewId);
-      if(statementDocument)return <DocumentDetail document={statementDocument} data={data} close={()=>setStatementPreviewId(null)}/>;
+      if(statementDocument)return <>{printQueue.portal}<DocumentDetail document={statementDocument} data={data} close={()=>setStatementPreviewId(null)}/></>;
+      if(view==="print-settings")return <GeneralSettings data={data} reload={refresh}/>;
       if(view==="bank-adjustment"||view==="bank-movements")return <Banks data={data} run={run} openDoc={id=>{window.__openedPayrollDocument=id;setStatementPreviewId(id)}} openSource={target=>{window.__openedReportSource=target}} tab={view==="bank-adjustment"?"adjustment":"movements"} sourceRequest={null} clearSourceRequest={()=>{}} registerEditorGuard={register} prepareEditorReplacement={prepare}/>;
       if(view==="financial-report")return <Reports data={data} openDoc={openDoc} openSource={target=>{window.__openedReportSource=target}} type="financial" sourceRequest={null} clearSourceRequest={()=>{}}/>;
       if(view==="activity-report")return <ActivityReport canExport openDocument={openDoc} outputDialog={props=><OutputChoiceDialog {...props}/>}/>;
@@ -158,8 +161,8 @@ async function main() {
       if(view==="party-ledger")return <Reports data={data} openDoc={openDoc} openSource={target=>{window.__openedReportSource=target}} type="party-ledger" sourceRequest={null} clearSourceRequest={()=>{}}/>;
       if(view==="expenses")return <Expenses data={data} run={run} openDoc={openDoc} editRequest={expenseEditId} clearEditRequest={()=>setExpenseEditId(null)} registerEditorGuard={register} canEdit canDelete/>;
       if(view==="expense-report"||view==="overview")return <Reports key={view} data={data} openDoc={openDoc} openSource={target=>{window.__openedReportSource=target}} type={view==="overview"?"overview":"expenses"} sourceRequest={null} clearSourceRequest={()=>{}}/>;
-      if(view==="sale")return <Pos data={data} run={run} openDoc={openDoc} editRequest={null} clearEditRequest={()=>{}} requestPrint={id=>{window.__printedInvoice=id}} openStockAdjustment={()=>{throw new Error("Unexpected inventory editor in invoice smoke")}} registerEditorGuard={register} prepareEditorReplacement={prepare}/>;
-      if(view==="purchase")return <Purchases data={data} run={run} openDoc={openDoc} editRequest={null} clearEditRequest={()=>{}} requestPrint={id=>{window.__printedInvoice=id}} registerEditorGuard={register} prepareEditorReplacement={prepare}/>;
+      if(view==="sale")return <>{printQueue.portal}<Pos data={data} run={run} openDoc={openDoc} editRequest={null} clearEditRequest={()=>{}} requestPrint={id=>{window.__printedInvoice=id;printQueue.requestPrint(id)}} openStockAdjustment={()=>{throw new Error("Unexpected inventory editor in invoice smoke")}} registerEditorGuard={register} prepareEditorReplacement={prepare}/></>;
+      if(view==="purchase")return <>{printQueue.portal}<Purchases data={data} run={run} openDoc={openDoc} editRequest={null} clearEditRequest={()=>{}} requestPrint={id=>{window.__printedInvoice=id;printQueue.requestPrint(id)}} registerEditorGuard={register} prepareEditorReplacement={prepare}/></>;
       if(view==="warehouses")return <Warehouses data={data} run={run} openDoc={openDoc}/>;
       if(view==="products")return <Products data={data} run={run} openProductMovements={id=>{window.__openedProductMovements=id}}/>;
       if(view==="adjustments")return <Adjustment data={data} run={run} openDoc={openDoc} openSource={id=>{window.__openedStockSource=id}} openOpeningSource={id=>{window.__openedOpeningProduct=id}} openProductMovements={id=>{window.__openedProductMovements=id}} registerEditorGuard={register} prepareEditorReplacement={prepare}/>;
@@ -170,7 +173,7 @@ async function main() {
   const bundled = await build({
     absWorkingDir: source, stdin: { contents: entry, resolveDir: source, loader: "tsx" },
     bundle: true, platform: "browser", format: "iife", write: false, jsx: "automatic",
-    plugins:[{name:"ci-only-component-exports",setup(builder){builder.onLoad({filter:/[\\/]app[\\/]conta-app\.tsx$/},args=>({contents:fs.readFileSync(args.path,"utf8")+"\nexport { Parties, PartyPage, Reports, Expenses, Pos, Purchases, Warehouses, Products, Adjustment, Records, Banks, DocumentDetail, OutputChoiceDialog };\n",loader:"tsx",resolveDir:path.dirname(args.path)}))}}],
+    plugins:[{name:"ci-only-component-exports",setup(builder){builder.onLoad({filter:/[\\/]app[\\/]conta-app\.tsx$/},args=>({contents:fs.readFileSync(args.path,"utf8")+"\nexport { Parties, PartyPage, Reports, Expenses, Pos, Purchases, Warehouses, Products, Adjustment, Records, Banks, DocumentDetail, OutputChoiceDialog, GeneralSettings, useInvoicePrintQueue };\n",loader:"tsx",resolveDir:path.dirname(args.path)}))}}],
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
   });
   const script = bundled.outputFiles[0].contents;
@@ -479,7 +482,7 @@ async function main() {
         if(["sale","stock-adjustment"].includes(entry.label)&&locale==="fr")layouts.push(...await captureControlLayouts({cdp,screenshot,scope:".official-document-layout",name:"notes-"+entry.label+"-"+locale,widths:[1280,480]}));
         if(entry.note.includes("\n")){const geometry=await evaluate('(()=>{const e=[...document.querySelectorAll(".official-document-scroll .official-record-meta b")].find(e=>e.textContent.trim()==='+JSON.stringify(entry.note)+');const r=e.getBoundingClientRect();return{width:e.clientWidth,scrollWidth:e.scrollWidth,whiteSpace:getComputedStyle(e).whiteSpace,left:r.left,right:r.right}})()');assert(geometry.scrollWidth<=geometry.width+1,"Long saved note wraps within metadata");assert(["pre-wrap","pre-line","break-spaces"].includes(geometry.whiteSpace))}
         if(entry.label==="sale"&&locale==="ar")await screenshot("notes-sale-ar-1280",1280);
-        const count=await evaluate("window.__noteExports.length");await click(".official-document-toolbar button.soft");await until(()=>evaluate('Boolean(document.querySelector(".output-choice-dialog"))'),"notes output choice");await click(".output-choice-grid button:last-child");await until(()=>evaluate("window.__noteExports.length>"+count),"actual note Excel bytes");
+        const count=await evaluate("window.__noteExports.length");await click('[data-invoice-output="export"]');await until(()=>evaluate('Boolean(document.querySelector(".output-choice-dialog"))'),"notes output choice");await click(".output-choice-grid button:last-child");await until(()=>evaluate("window.__noteExports.length>"+count),"actual note Excel bytes");
         const workbook=await evaluate("window.__noteExports.at(-1)"),values=texts(workbook.bytes);if(entry.note)assert.equal(values.filter(text=>text===entry.note).length,1,"Actual Excel contains the literal note exactly once");
         exports.push({kind:entry.label,locale,bytes:workbook.bytes.length,note:entry.note,sourceId:entry.id});
         await click(".official-document-toolbar button.back");await until(()=>evaluate('!document.querySelector(".official-document-layout")'),"closed notes source");

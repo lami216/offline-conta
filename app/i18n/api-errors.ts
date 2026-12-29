@@ -1,6 +1,13 @@
 import type { Locale } from "./locale";
 
 const exactFrench: Record<string, string> = {
+  "تحقق من أرقام وسائل الدفع واختيار كل وسيلة لرقم واحد فقط": "Vérifiez les numéros de paiement et associez chaque moyen à un seul numéro.",
+  "اسم المحل مطلوب ويجب ألا يتجاوز 80 حرفًا": "Au moins un nom du magasin est requis et ne doit pas dépasser 80 caractères.",
+  "إحدى معلومات النشاط أطول من الحد المسموح": "Une information du commerce dépasse la longueur autorisée.",
+  "نوع الخط غير صالح": "Type de police invalide.",
+  "حجم اسم المحل يجب أن يكون بين 16 و32": "La taille du nom du magasin doit être comprise entre 16 et 32.",
+  "سماكة الخط غير صالحة": "Graisse de la police invalide.",
+  "صورة الشعار غير صالحة. استخدم PNG أو JPG أو WebP": "Image du logo invalide. Utilisez PNG, JPG ou WebP.",
   "راجع تاريخ الفاتورة وأكّد التغيير من خانة التاريخ قبل الحفظ.": "Vérifiez la date dans le champ de la facture et confirmez la modification avant d’enregistrer.",
   "تغيّر اليوم قبل الحفظ. راجع تاريخ الفاتورة وأعد المحاولة.": "Le jour a changé avant l’enregistrement. Vérifiez la date de la facture et réessayez.",
   "تاريخ الفاتورة غير صالح": "La date de la facture est invalide.",

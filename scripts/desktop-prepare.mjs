@@ -28,6 +28,7 @@ const shellPackage = {
   dependencies: {[shellMarkerName]: "1.0.0"},
 };
 await cp(path.join(repositoryRoot, "desktop"), path.join(shellOutput, "desktop"), {recursive: true});
+await access(path.join(shellOutput, "desktop", "printing.cjs"));
 await writeFile(path.join(shellOutput, "package.json"), `${JSON.stringify(shellPackage, null, 2)}\n`);
 const shellMarkerOutput = path.join(shellOutput, "node_modules", shellMarkerName);
 await mkdir(shellMarkerOutput, {recursive: true});
@@ -117,3 +118,4 @@ if (!insideOutput(physicalNativeModule)) {
   throw new Error(`Staged runtime path escapes the app: node_modules/better-sqlite3 -> ${physicalNativeModule}`);
 }
 console.log(`Staged physical path: ${physicalNativeModule}`);
+

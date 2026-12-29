@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { localShopDay } from "../lib/invoice-dates.ts";
+import { displayDocumentNumber } from "../lib/document-sequences.ts";
 import { captureControlLayouts } from "./ui-control-bounds.mjs";
 
 export async function runInvoiceActivityScenarios({ cdp, origin, command, database, screenshot }) {
@@ -48,6 +49,64 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   }
   let layouts;
   await evaluate('window.__smokeNotesReadMode=false;window.__smokeSetLocale("ar")');
+  // The actual settings panel and invoice queue run with a deterministic mock
+  // of the native bridge (the native IPC/spool lifecycle has its own tests).
+  // This mock captures the real live portal and checks that a competing invoice
+  // portal is excluded, without printing to a CI runner's physical printer.
+  await evaluate(`(()=>{
+    window.__priorInvoicePrinting=window.alkarnaPrinting;
+    const mock=window.__invoicePrintMock={settings:{deviceName:null,profile:"a4"},calls:[],failTest:true,failPrint:false};
+    const capture=(kind,options)=>{
+      const targets=[...document.querySelectorAll(".document-print-portal.print-active-target")];
+      const target=targets[0];
+      const competing=[...document.querySelectorAll(".document-print-portal:not(.print-active-target)")];
+      const header={ar:target?.querySelector('.invoice-header-ar strong')?.textContent,fr:target?.querySelector('.invoice-header-fr strong')?.textContent,dir:target?.querySelector('.invoice-header-languages')?.getAttribute('dir'),numbers:[...target.querySelectorAll('.invoice-payment-number')].map(node=>node.textContent),icons:[...target.querySelectorAll('.invoice-payment-icon')].map(img=>({embedded:img.src.startsWith('data:image/png;base64,'),name:img.alt}))};
+      mock.calls.push({kind,options,count:targets.length,portal:target?.dataset.invoicePrint,text:target?.textContent,header,allOthersHidden:competing.every(portal=>getComputedStyle(portal).display==="none"),mode:document.documentElement.classList.contains("print-document-mode"),profile:document.documentElement.dataset.printProfile,dialog:!!document.querySelector('.output-choice-dialog')});
+    };
+    window.alkarnaPrinting={
+      list:async()=>[{name:"QA-A4",displayName:"QA A4",isDefault:true},{name:"QA-Thermal-80",displayName:"QA Thermal 80"}],
+      getSettings:async()=>({...mock.settings}),
+      test:async options=>{capture("test",options);if(mock.failTest)return{ok:false,error:"print-failed"};mock.settings={deviceName:options.deviceName,profile:options.profile};return{ok:true,settings:{...mock.settings}}},
+      print:async options=>{capture("invoice",options);return mock.failPrint?{ok:false,error:"printer-not-found"}:{ok:true}},
+      pdf:async options=>{capture("pdf",options);return{ok:true}},
+      saveExport:async()=>({ok:true})
+    };
+    const competing=document.createElement("div");competing.id="qa-competing-invoice-portal";competing.className="document-print-portal";competing.textContent="UNRELATED PORTAL";document.body.append(competing);
+  })()`);
+  const beforeBranding=(await query("/api/bootstrap")).branding;
+  const beforeTestCount=await database.collection("documents").countDocuments();
+  assert.equal(await evaluate('window.__smokeSetView("print-settings")'),true);
+  await until(()=>evaluate('Boolean(document.querySelector(".print-settings-row select:enabled"))'),"ready invoice printer selector");
+  await fill('.invoice-language-column input[lang="ar"]',"QA draft invoice header — not saved");
+  await fill('.invoice-language-column input[lang="fr"]',"Magasin français QA");
+  await fill('.invoice-payment-number-line input',"44556677");
+  await click('.invoice-payment-options label:nth-child(3) input');
+  await click('.invoice-payment-options label:nth-child(4) input');
+  const preview=await evaluate(`(()=>{const root=document.querySelector('.print-profile-preview.profile-a4');const ar=root.querySelector('.invoice-header-ar'),fr=root.querySelector('.invoice-header-fr');return {ar:ar.querySelector('strong')?.textContent,fr:fr.querySelector('strong')?.textContent,arLeft:ar.getBoundingClientRect().left,frLeft:fr.getBoundingClientRect().left}})()`);
+  assert.equal(preview.ar,"QA draft invoice header — not saved");assert.equal(preview.fr,"Magasin français QA");assert(preview.arLeft>preview.frLeft,"Arabic name stays on the right of the French name");
+  await fill(".print-settings-row select","QA-Thermal-80");
+  await click(".print-profile-card:has(.profile-thermal80)");
+  const testButton=".print-settings-actions button";
+  await click(testButton);
+  await until(()=>evaluate('window.__invoicePrintMock.calls.length===1 && !document.querySelector(".print-settings-actions button")?.disabled'),"failed test finishes");
+  assert.deepEqual(await evaluate('window.__invoicePrintMock.settings'),{deviceName:null,profile:"a4"},"A failed test must not save the new printer");
+  await evaluate('window.__invoicePrintMock.failTest=false');
+  await click(testButton);
+  await until(()=>evaluate('window.__invoicePrintMock.calls.length===2 && !!document.querySelector(".print-settings-message.success")'),"successful test saved printer settings");
+  const trials=await evaluate('window.__invoicePrintMock.calls');
+  for(const trial of trials){
+    assert.equal(trial.kind,"test");assert.equal(trial.portal,"test");assert.equal(trial.count,1);assert(trial.allOthersHidden&&trial.mode&&!trial.dialog);
+    assert.equal(trial.profile,"thermal80");assert.equal(trial.options.deviceName,"QA-Thermal-80");
+    assert(trial.options.paperHeightMicrons>=50000,"Thermal paper height is measured from the selected target");
+    assert(trial.text.includes("QA draft invoice header — not saved"));assert(trial.text.includes("غير محاسبية"));
+    assert.equal(trial.header.ar,"QA draft invoice header — not saved");assert.equal(trial.header.fr,"Magasin français QA");assert.equal(trial.header.dir,"ltr");
+    assert.deepEqual(trial.header.numbers,["44556677"]);assert.equal(trial.header.icons.length,2);assert(trial.header.icons.every(icon=>icon.embedded&&icon.name));
+    assert(!trial.text.includes("UNRELATED PORTAL"));
+  }
+  assert.deepEqual(await evaluate('window.__invoicePrintMock.settings'),{deviceName:"QA-Thermal-80",profile:"thermal80"});
+  assert.equal(await database.collection("documents").countDocuments(),beforeTestCount,"Trial prints are not financial transactions");
+  assert.deepEqual((await query("/api/bootstrap")).branding,beforeBranding,"Test prints do not save a draft business header");
+  await screenshot("invoice-print-settings-ar",1280);
   for (const kind of ["purchase", "sale"]) {
     // Simulate a draft left by an earlier version with a different day selected.
     await evaluate(`sessionStorage.setItem("conta:${kind}-business-date",JSON.stringify("2021-01-01"))`);
@@ -70,6 +129,8 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     await choose(workspace + (kind === "sale" ? " .pos-customer-compact" : " .purchase-supplier") + " .combobox-trigger", partyName + " (تاجر)");
     if (kind === "sale") layouts = await captureControlLayouts({ cdp, screenshot, scope: workspace + " .invoice-editor-toolbar", name: "invoice-accounting-date-ar", widths: [1280, 760, 480] });
     const started = Date.now();
+    const beforePrint=await evaluate('window.__invoicePrintMock.calls.length');
+    await click(workspace+" .print-toggle");
     await click(workspace + " .checkout-footer button.primary.wide");
     await until(() => evaluate('Boolean(document.querySelector(".app-confirm-actions button.warn"))'), "different accounting date warning");
     assert((await evaluate('document.querySelector(".app-confirm-dialog").textContent')).includes(printedDay(dates[kind])));
@@ -81,6 +142,12 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     assert.equal(stored[kind].businessDate, dates[kind]);
     assert.equal(stored[kind].recordedAt, stored[kind].occurredAt);
     assert(Date.parse(stored[kind].recordedAt) >= started, "Real event time is the actual save time");
+    await until(()=>evaluate(`window.__invoicePrintMock.calls.length===${beforePrint+1} && !document.querySelector('.document-print-portal[data-invoice-print="auto"]')`),kind+" immediate native print completes");
+    const printed=await evaluate('window.__invoicePrintMock.calls.at(-1)');
+    assert.equal(printed.kind,"invoice");assert.equal(printed.portal,"auto");assert.equal(printed.count,1);assert(printed.allOthersHidden&&printed.mode&&!printed.dialog);
+    assert.equal(printed.options.silent,true);assert.equal(printed.options.deviceName,"QA-Thermal-80");assert.equal(printed.options.profile,"thermal80");
+    assert(printed.text.includes(displayDocumentNumber(stored[kind])));assert(printed.text.includes(productName));
+    assert(!printed.text.includes("QA draft invoice header — not saved"),"Ordinary invoices use saved branding");
     const receipt = await query("/api/reports?type=" + (kind === "sale" ? "sales" : "purchases") + "&from=" + dates[kind] + "&to=" + dates[kind] + "&productId=" + productId);
     assert(receipt.rows.some(row => row.documentId === stored[kind].id));
 
@@ -135,6 +202,36 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
       assert.equal(report.rows.some(item => item.documentId === original.id), day === corrected[kind], "Report respects corrected " + kind + " date");
     }
   }
+  // Re-open the purchase from actual Records, then print directly: no output
+  // choice, no duplicate, and the exact saved invoice is targeted.
+  await evaluate('window.__smokeNotesReadMode=true');
+  assert.equal(await evaluate('window.__smokeSetView("records")'),true);
+  await until(()=>evaluate('Boolean(document.querySelector(".records-kind-filter"))'),"records ready for reprinting");
+  await click(".records-filters .compact-date-range button:last-child");
+  await fill(".records-kind-filter","purchase");
+  await fill('.records-filters input:not([type=date])',stored.purchase.number);
+  const purchaseRef=displayDocumentNumber(stored.purchase);
+  const recordRow=`[...document.querySelectorAll('.records-workspace .recent-table tbody tr')].find(row=>row.children[2]?.textContent.trim()===${JSON.stringify(purchaseRef)})`;
+  await until(()=>evaluate(`Boolean(${recordRow})`),"exact saved purchase in Records");
+  await evaluate(`(${recordRow}).click()`);
+  await until(()=>evaluate('Boolean(document.querySelector(\'[data-invoice-output="print"]\'))'),"invoice viewer");
+  const reprintCount=await evaluate('window.__invoicePrintMock.calls.length');
+  await click('[data-invoice-output="print"]');
+  await until(()=>evaluate(`window.__invoicePrintMock.calls.length===${reprintCount+1} && !document.querySelector('[data-invoice-output="print"]')?.disabled`),"direct reprint finishes");
+  const printed=await evaluate('window.__invoicePrintMock.calls.at(-1)');
+  assert.equal(printed.portal,"detail");assert.equal(printed.count,1);assert(printed.allOthersHidden&&printed.mode&&!printed.dialog&&printed.options.silent);assert(printed.text.includes(purchaseRef));
+  // Missing configured device must not silently invoke Windows/default printer.
+  await evaluate('window.__invoicePrintMock.settings={deviceName:null,profile:"a4"};window.__smokePrintNotice=""');
+  await click('[data-invoice-output="print"]');
+  await until(()=>evaluate('window.__smokePrintNotice?.includes("طباعة تجريبية") && !document.querySelector(\'[data-invoice-output="print"]\')?.disabled'),"missing-printer guidance");
+  assert.equal(await evaluate('window.__invoicePrintMock.calls.length'),reprintCount+1);
+  await click('[data-invoice-output="export"]');
+  await until(()=>evaluate('document.querySelectorAll(".output-choice-card").length===2'),"PDF and Excel remain available separately");
+  await click(".output-choice-grid button:first-child");
+  await until(()=>evaluate(`window.__invoicePrintMock.calls.length===${reprintCount+2} && !document.querySelector('[data-invoice-output="print"]')?.disabled`),"separate PDF export");
+  assert.equal(await evaluate('window.__invoicePrintMock.calls.at(-1).kind'),"pdf");
+  await click(".official-document-toolbar button.back");
+  await evaluate('window.alkarnaPrinting=window.__priorInvoicePrinting;delete window.__priorInvoicePrinting;delete window.__invoicePrintMock;document.querySelector("#qa-competing-invoice-portal")?.remove();window.__smokeNotesReadMode=false;delete window.__smokePrintNotice');
   assert.equal(stored.sale.lines[0].costAtSale, 10);
   assert.equal((await database.collection("products").findOne({ id: productId })).stocks[warehouse.id], 1);
   const paymentId = await command({type:"party-cash.post",partyId,partyType:"trader",direction:"receive",amount:5,paymentMethod:"cash",note:"بيان اختبار السجل"});
@@ -262,5 +359,5 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   await closeDetails();
   layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: ".activity-filters", name: "activity-report-fr", widths: [1280, 480] }));
   await evaluate('window.__smokeSetLocale("ar")');
-  return { invoiceIds: [stored.purchase.id, stored.sale.id], paymentReference: short, activityCount: affected.length, layouts };
+  return { invoiceIds: [stored.purchase.id, stored.sale.id], paymentReference: short, activityCount: affected.length, layouts, printing: {failedTestPreservesSettings:true, successfulTestUsesUnsavedHeader:true, testCreatesNoRecords:true, autoSaleAndPurchase:true, directHistoryReprint:true, exactPortal:true, missingPrinterBlocked:true, pdfExcelSeparate:true} };
 }

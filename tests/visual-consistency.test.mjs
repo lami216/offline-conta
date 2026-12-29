@@ -154,7 +154,10 @@ test("invoice editors expose explicit new, edit, void, history routing and autho
   assert.match(app, /navigate\(target,\{replaceEditor:true\}\)/);
   assert.match(app, /document\.kind === "sale"\) setSaleEditRequest\(id\)/);
   assert.match(app, /else setPurchaseEditRequest\(id\)/);
-  assert.match(app, /printPreparedDocument\(await loadPrintSettings\(\), true\)/);
+  assert.match(app, /printPreparedDocument\(await loadPrintSettings\(\),\s*true,\s*INVOICE_PRINT_TARGETS\.auto\)/);
+  assert.match(app, /printPreparedDocument\(await loadPrintSettings\(\),\s*true,\s*INVOICE_PRINT_TARGETS\.detail\)/);
+  assert.match(app, /result\.rows\.find\(item=>item\.id===request\.documentId/);
+  assert.match(app, /testPreparedDocument\(tested\)/);
 });
 
 test("compact dates, explicit action order, and idle discovery remain structural", () => {

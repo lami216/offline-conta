@@ -252,8 +252,16 @@ export interface AccountTransferRecord {
 }
 export const invoiceFonts = ["tahoma", "arial", "segoe-ui", "times-new-roman"] as const;
 export type InvoiceFont = typeof invoiceFonts[number];
+export const invoicePaymentMethods = ["bankily", "masrvi", "sedad", "bimbank"] as const;
+export type InvoicePaymentMethod = typeof invoicePaymentMethods[number];
+export type InvoicePaymentGroup = { number: string; methods: InvoicePaymentMethod[] };
 export type InvoiceBrandingSettings = {
   storeName: string;
+  storeNameAr?: string;
+  storeNameFr?: string;
+  storeDetailsAr?: string;
+  storeDetailsFr?: string;
+  paymentGroups?: InvoicePaymentGroup[];
   storeLogoDataUrl: string;
   storePhone: string;
   storeAddress: string;

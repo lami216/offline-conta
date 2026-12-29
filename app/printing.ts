@@ -6,6 +6,7 @@ export type PrinterInfo = {
   description?: string;
   status?: number;
   isDefault?: boolean;
+  requiresDialog?: boolean;
 };
 
 export type PrintSettings = {
@@ -14,12 +15,14 @@ export type PrintSettings = {
 };
 
 export type PrintResult = { ok: true; filePath?: string } | { ok: false; error?: string; canceled?: boolean };
+export type TestPrintResult = { ok: true; settings: PrintSettings } | { ok: false; error?: string; canceled?: boolean };
 
 type PrintingBridge = {
   list: () => Promise<PrinterInfo[]>;
   getSettings: () => Promise<PrintSettings>;
   saveSettings: (settings: PrintSettings) => Promise<PrintSettings>;
   print: (options: PrintSettings & { silent: boolean; paperHeightMicrons?: number }) => Promise<PrintResult>;
+  test?: (options: PrintSettings & { paperHeightMicrons?: number }) => Promise<TestPrintResult>;
   pdf: (options: PrintSettings & { suggestedName: string; paperHeightMicrons?: number }) => Promise<PrintResult>;
   saveExport: (options: { format: "xlsx"; suggestedName: string; data: Uint8Array }) => Promise<PrintResult>;
 };
@@ -36,7 +39,7 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = { deviceName: null, profile
 export function normalizePrintSettings(value: unknown): PrintSettings {
   const source = value && typeof value === "object" ? value as Partial<PrintSettings> : {};
   const profile = PRINT_PROFILES.includes(source.profile as PrintProfile) ? source.profile as PrintProfile : "a4";
-  const deviceName = typeof source.deviceName === "string" && source.deviceName.trim() ? source.deviceName.trim() : null;
+  const deviceName = typeof source.deviceName === "string" && source.deviceName.length <= 1024 && source.deviceName.trim() && Array.from(source.deviceName).every(character=>character.charCodeAt(0)>=32&&character.charCodeAt(0)!==127) ? source.deviceName : null;
   return { deviceName, profile };
 }
 
@@ -59,31 +62,64 @@ export async function savePrintSettings(settings: PrintSettings): Promise<PrintS
   return normalizePrintSettings(await window.alkarnaPrinting.saveSettings(normalized));
 }
 
-const nextFrame = () => new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+const nextFrame = () => new Promise<void>(resolve => {
+  // Electron may throttle animation frames in a background/minimised window.
+  const timer = window.setTimeout(() => { window.cancelAnimationFrame(frame); resolve(); }, 100);
+  const frame = window.requestAnimationFrame(() => { window.clearTimeout(timer); resolve(); });
+});
 
-async function waitForPrintAssets(targetSelector: string) {
+export const INVOICE_PRINT_TARGETS = {
+  auto: '.document-print-portal[data-invoice-print="auto"]',
+  detail: '.document-print-portal[data-invoice-print="detail"]',
+  test: '.document-print-portal[data-invoice-print="test"]',
+  financial: '.document-print-portal[data-invoice-print="financial"]',
+} as const;
+
+export function printErrorMessage(locale: string, reason: unknown): string {
+  const code = reason instanceof Error ? reason.message : String(reason ?? "");
+  const ar = locale === "ar";
+  if (code.includes("printer-not-configured")) return ar ? "اختر الطابعة وأجرِ طباعة تجريبية من إعدادات الطباعة أولاً." : "Choisissez l’imprimante et effectuez une impression test dans les paramètres d’impression.";
+  if (code.includes("printer-not-found")) return ar ? "الطابعة المحفوظة غير متاحة. تحقق من اتصالها أو اختر طابعة أخرى في الإعدادات." : "L’imprimante enregistrée est introuvable. Vérifiez sa connexion ou choisissez une autre imprimante.";
+  if (code.includes("printer-requires-dialog")) return ar ? "هذه طابعة افتراضية تتطلب نافذة حفظ. اختر طابعة فعلية أو استخدم تصدير PDF." : "Cette imprimante virtuelle nécessite une boîte de dialogue. Choisissez une imprimante physique ou exportez en PDF.";
+  if (code.includes("printer-list-failed")) return ar ? "تعذر قراءة طابعات Windows. تحقق من خدمة الطباعة وحاول مجددًا." : "Impossible de lire les imprimantes Windows. Vérifiez le service d’impression.";
+  if (code.includes("printing-busy")) return ar ? "هناك طباعة قيد التنفيذ. انتظر اكتمالها ثم أعد المحاولة." : "Une impression est en cours. Attendez sa fin avant de réessayer.";
+  if (code.includes("print-settings-changed")) return ar ? "تغيرت إعدادات الطباعة. أعد المحاولة بالإعدادات الحالية." : "Les paramètres d’impression ont changé. Réessayez avec les paramètres actuels.";
+  if (code.includes("print-settings-save-failed")) return ar ? "أُرسل الاختبار إلى الطابعة، لكن تعذر حفظ إعداداتها. تحقق من الإعدادات قبل إعادة الطباعة." : "Le test a été envoyé, mais les paramètres n’ont pas été enregistrés. Vérifiez les paramètres avant de réimprimer.";
+  if (code.includes("print-timeout")) return ar ? "لم تتأكد نتيجة الطباعة. افحص قائمة انتظار الطابعة قبل إعادة المحاولة." : "Résultat d’impression incertain. Vérifiez la file d’attente avant de réessayer.";
+  if (code.includes("print-target-not-ready")) return ar ? "تعذر تجهيز الفاتورة للطباعة. افتح الفاتورة من السجل وأعد المحاولة." : "Impossible de préparer la facture. Rouvrez-la dans l’historique et réessayez.";
+  if (code.includes("print-test-unavailable")) return ar ? "يلزم تحديث تطبيق Windows لاختبار الطابعة وحفظها." : "Mettez à jour l’application Windows pour tester et enregistrer l’imprimante.";
+  return ar ? "تعذرت الطباعة. تحقق من الطابعة ثم أعد المحاولة من الفاتورة." : "Échec de l’impression. Vérifiez l’imprimante puis réessayez depuis la facture.";
+}
+
+async function waitForPrintTarget(targetSelector: string) {
   // React portals are committed asynchronously. Give the target two layout frames
   // before resolving fonts/images so Chromium snapshots the final printable DOM.
   await nextFrame();
   await nextFrame();
-  const target = document.querySelector<HTMLElement>(targetSelector);
-  if (!target) throw new Error("print-target-not-ready");
-  try { await document.fonts?.ready; } catch {}
+  const targets = document.querySelectorAll<HTMLElement>(targetSelector);
+  if (targets.length !== 1) throw new Error("print-target-not-ready");
+  return targets[0];
+}
+
+async function waitForPrintAssets(target: HTMLElement) {
+  // Do not wait forever on unloaded (or unavailable) font/image resources.
+  const bounded = async (ready: Promise<unknown>) => {
+    let timer = 0;
+    try { await Promise.race([ready, new Promise<void>(resolve => { timer = window.setTimeout(resolve, 4000); })]); }
+    finally { window.clearTimeout(timer); }
+  };
+  try { await bounded(Promise.resolve(document.fonts?.ready)); } catch {}
   const images = [...target.querySelectorAll<HTMLImageElement>("img")];
-  await Promise.all(images.map(image => image.complete ? Promise.resolve() : new Promise<void>(resolve => {
-    const done = () => resolve();
-    image.addEventListener("load", done, { once: true });
-    image.addEventListener("error", done, { once: true });
-  })));
+  await bounded(Promise.all(images.map(image => image.complete ? Promise.resolve() : image.decode().catch(() => undefined))));
   await nextFrame();
   await nextFrame();
 }
 
 const MICRONS_PER_CSS_PIXEL = 25400 / 96;
 
-function thermalPaperHeightMicrons(profile: PrintProfile) {
+function thermalPaperHeightMicrons(profile: PrintProfile, target: HTMLElement) {
   if (profile === "a4") return undefined;
-  const sheet = document.querySelector<HTMLElement>(".document-print-portal .official-record-sheet");
+  const sheet = target.querySelector<HTMLElement>(".official-record-sheet");
   if (!sheet) return undefined;
   const heightPx = Math.max(sheet.scrollHeight, sheet.getBoundingClientRect().height);
   if (!Number.isFinite(heightPx) || heightPx <= 0) return undefined;
@@ -140,7 +176,7 @@ function installPrintProfilePreviewLightbox() {
 if (typeof window !== "undefined") installPrintProfilePreviewLightbox();
 
 async function browserPrintFallback() {
-  await new Promise<void>(resolve => {
+  await new Promise<void>((resolve, reject) => {
     let settled = false;
     let timer = 0;
     const finish = () => {
@@ -151,31 +187,46 @@ async function browserPrintFallback() {
       resolve();
     };
     window.addEventListener("afterprint", finish);
-    window.print();
-    timer = window.setTimeout(finish, 5000);
+    timer = window.setTimeout(finish, 15000);
+    try { window.print(); }
+    catch (error) {
+      window.removeEventListener("afterprint", finish);
+      window.clearTimeout(timer);
+      reject(error);
+    }
   });
 }
 
-async function withPreparedTarget<T>(settings: PrintSettings, modeClass: string, targetSelector: string, action: (normalized: PrintSettings) => Promise<T>): Promise<T> {
+let preparingPrint = false;
+async function withPreparedTarget<T>(settings: PrintSettings, modeClass: string, targetSelector: string, action: (normalized: PrintSettings, target: HTMLElement) => Promise<T>): Promise<T> {
+  if (preparingPrint) throw new Error("printing-busy");
+  preparingPrint = true;
   const normalized = normalizePrintSettings(settings);
   const root = document.documentElement;
   const previousProfile = root.dataset.printProfile;
-  root.dataset.printProfile = normalized.profile;
-  root.classList.add(modeClass);
+  let target: HTMLElement | undefined;
   try {
-    await waitForPrintAssets(targetSelector);
-    return await action(normalized);
+    target = await waitForPrintTarget(targetSelector);
+    target.classList.add("print-active-target");
+    root.dataset.printProfile = normalized.profile;
+    root.classList.add(modeClass);
+    await waitForPrintAssets(target);
+    if (!target.isConnected || document.querySelector(targetSelector) !== target) throw new Error("print-target-not-ready");
+    return await action(normalized, target);
   } finally {
+    target?.classList.remove("print-active-target");
     root.classList.remove(modeClass);
     if (previousProfile) root.dataset.printProfile = previousProfile;
     else delete root.dataset.printProfile;
+    preparingPrint = false;
   }
 }
 
 async function printPreparedTarget(settings: PrintSettings, silent: boolean, modeClass: string, targetSelector: string): Promise<void> {
-  await withPreparedTarget(settings, modeClass, targetSelector, async normalized => {
+  await withPreparedTarget(settings, modeClass, targetSelector, async (normalized, target) => {
     if (window.alkarnaPrinting) {
-      const paperHeightMicrons = modeClass === "print-document-mode" ? thermalPaperHeightMicrons(normalized.profile) : undefined;
+      if (silent && modeClass === "print-document-mode" && !normalized.deviceName) throw new Error("printer-not-configured");
+      const paperHeightMicrons = modeClass === "print-document-mode" ? thermalPaperHeightMicrons(normalized.profile, target) : undefined;
       const result = await window.alkarnaPrinting.print({ ...normalized, silent, ...(paperHeightMicrons ? { paperHeightMicrons } : {}) });
       if (!result.ok) throw new Error(result.error || "print-failed");
     } else {
@@ -185,9 +236,9 @@ async function printPreparedTarget(settings: PrintSettings, silent: boolean, mod
 }
 
 async function savePreparedTargetPdf(settings: PrintSettings, modeClass: string, targetSelector: string, suggestedName: string): Promise<PrintResult> {
-  return withPreparedTarget(settings, modeClass, targetSelector, async normalized => {
+  return withPreparedTarget(settings, modeClass, targetSelector, async (normalized, target) => {
     if (!window.alkarnaPrinting?.pdf) return { ok: false, error: "pdf-export-desktop-only" };
-    const paperHeightMicrons = modeClass === "print-document-mode" ? thermalPaperHeightMicrons(normalized.profile) : undefined;
+    const paperHeightMicrons = modeClass === "print-document-mode" ? thermalPaperHeightMicrons(normalized.profile, target) : undefined;
     return window.alkarnaPrinting.pdf({ ...normalized, suggestedName, ...(paperHeightMicrons ? { paperHeightMicrons } : {}) });
   });
 }
@@ -197,8 +248,19 @@ async function savePreparedTargetPdf(settings: PrintSettings, modeClass: string,
  * Automatic printing may be silent in Electron; browser fallback always uses the
  * browser/system dialog. Callers must save business data before invoking this.
  */
-export async function printPreparedDocument(settings: PrintSettings, silent: boolean): Promise<void> {
-  await printPreparedTarget(settings, silent, "print-document-mode", ".document-print-portal");
+export async function printPreparedDocument(settings: PrintSettings, silent: boolean, targetSelector = ".document-print-portal"): Promise<void> {
+  await printPreparedTarget(settings, silent, "print-document-mode", targetSelector);
+}
+
+/** Print the unsaved branding sample and only persist the Windows device/profile if the spool accepts it. */
+export async function testPreparedDocument(settings: PrintSettings, targetSelector = INVOICE_PRINT_TARGETS.test): Promise<PrintSettings> {
+  return withPreparedTarget(settings, "print-document-mode", targetSelector, async (normalized, target) => {
+    if (!window.alkarnaPrinting?.test) throw new Error("print-test-unavailable");
+    const paperHeightMicrons = thermalPaperHeightMicrons(normalized.profile, target);
+    const result = await window.alkarnaPrinting.test({ ...normalized, ...(paperHeightMicrons ? { paperHeightMicrons } : {}) });
+    if (!result.ok) throw new Error(result.error || "print-failed");
+    return normalizePrintSettings(result.settings);
+  });
 }
 
 /**
@@ -218,8 +280,8 @@ export async function printPreparedWorkspace(): Promise<void> {
   await printPreparedTarget(settings, false, "print-workspace-mode", ".workspace-print-portal");
 }
 
-export async function savePreparedDocumentPdf(settings: PrintSettings, suggestedName: string): Promise<PrintResult> {
-  return savePreparedTargetPdf(settings, "print-document-mode", ".document-print-portal", suggestedName);
+export async function savePreparedDocumentPdf(settings: PrintSettings, suggestedName: string, targetSelector = ".document-print-portal"): Promise<PrintResult> {
+  return savePreparedTargetPdf(settings, "print-document-mode", targetSelector, suggestedName);
 }
 
 export async function savePreparedReportPdf(suggestedName: string): Promise<PrintResult> {

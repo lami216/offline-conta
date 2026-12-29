@@ -9,6 +9,15 @@ export function resolveInvoiceBrandingNames(branding: Pick<InvoiceBrandingSettin
   return /\p{Script=Arabic}/u.test(name) ? { ar: name, fr: "" } : { ar: "", fr: name };
 }
 
+/** Route an older single address to its own language without duplicating or translating it. */
+export function resolveInvoiceBrandingAddresses(branding: Pick<InvoiceBrandingSettings,"storeAddress"|"storeAddressAr"|"storeAddressFr">): { ar: string; fr: string } {
+  if (typeof branding.storeAddressAr === "string" || typeof branding.storeAddressFr === "string") {
+    return { ar: (branding.storeAddressAr ?? "").trim(), fr: (branding.storeAddressFr ?? "").trim() };
+  }
+  const address = (branding.storeAddress ?? "").trim();
+  return /\p{Script=Arabic}/u.test(address) ? { ar: address, fr: "" } : { ar: "", fr: address };
+}
+
 export const invoicePaymentMethodLabels: Record<InvoicePaymentMethod, { ar: string; fr: string }> = {
   bankily: { ar: "بنكيلي", fr: "Bankily" },
   masrvi: { ar: "مصرفي", fr: "Masrvi" },

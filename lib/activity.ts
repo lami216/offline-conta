@@ -23,7 +23,7 @@ const fields: Record<string, string[]> = {
   "expense-category": ["id","name","kind","isArchived","revision"],
   "product-category": ["id","name","isArchived","revision"],
   user: ["id","username","name","isActive","owner","permissions","createdAt","updatedAt","passwordChanged"],
-  settings: ["id","storeName","storePhone","storeAddress","registrationNumber","taxNumber","footerNote","nameFont","nameFontSize","nameFontWeight","code","availableCodes","updatedAt","schemaVersion"],
+  settings: ["id","storeName","storePhone","storeAddress","storeAddressAr","storeAddressFr","registrationNumber","taxNumber","footerNote","nameFont","nameFontSize","nameFontWeight","code","availableCodes","updatedAt","schemaVersion"],
   backup: ["createdAt","format","schemaVersion","appVersion","recordCount"],
   import: ["id","sourceType","state","phase","phaseIndex","fingerprint","createdAt","completedAt","processed","created","existing"],
   session: ["id","username","name"],

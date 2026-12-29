@@ -23,7 +23,7 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
     throw Error("Timed out waiting for " + label);
   }
   const click = selector => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.disabled)throw Error('Unavailable '+${JSON.stringify(selector)});e.click()})()`);
-  const fill = (selector, value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw Error('Missing '+${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(e.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(String(value))});e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  const fill = (selector, value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw Error('Missing '+${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(e.tagName==='SELECT'?HTMLSelectElement.prototype:e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(String(value))});e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
   async function choose(selector, label) {
     await click(selector);
     await until(() => evaluate(`[...document.querySelectorAll('.combobox-popover [role=option]')].some(e=>e.title===${JSON.stringify(label)})`), label);
@@ -79,11 +79,26 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   await until(()=>evaluate('Boolean(document.querySelector(".print-settings-row select:enabled"))'),"ready invoice printer selector");
   await fill('.invoice-language-column input[lang="ar"]',"QA draft invoice header — not saved");
   await fill('.invoice-language-column input[lang="fr"]',"Magasin français QA");
+  await fill('.invoice-address-input[lang="ar"]',"\u0646\u0648\u0627\u0643\u0634\u0648\u0637 - \u0627\u0644\u0639\u0646\u0648\u0627\u0646 \u0627\u0644\u0639\u0631\u0628\u064a");
+  await fill('.invoice-address-input[lang="fr"]',"Nouakchott - Adresse francaise");
+  await fill(".invoice-registration-input","RC-112233");
+  await fill(".invoice-tax-input","NIF-443322");
   await fill('.invoice-payment-number-line input',"44556677");
   await click('.invoice-payment-options label:nth-child(3) input');
   await click('.invoice-payment-options label:nth-child(4) input');
   const preview=await evaluate(`(()=>{const root=document.querySelector('.print-profile-preview.profile-a4');const ar=root.querySelector('.invoice-header-ar'),fr=root.querySelector('.invoice-header-fr');return {ar:ar.querySelector('strong')?.textContent,fr:fr.querySelector('strong')?.textContent,arLeft:ar.getBoundingClientRect().left,frLeft:fr.getBoundingClientRect().left}})()`);
   assert.equal(preview.ar,"QA draft invoice header — not saved");assert.equal(preview.fr,"Magasin français QA");assert(preview.arLeft>preview.frLeft,"Arabic name stays on the right of the French name");
+  // Identity is bilingual even when the UI language changes. Identifiers are entered once,
+  // and each language column prints its own labels; only logo/phone/payments are central.
+  const identityLayout=await evaluate("(()=>{const root=document.querySelector('.print-profile-preview.profile-a4 .invoice-header-languages');const ar=root.querySelector('.invoice-header-ar'),fr=root.querySelector('.invoice-header-fr'),center=root.querySelector('.invoice-header-center');const side=node=>({address:node.querySelector('.invoice-header-address')?.textContent,registration:node.querySelector('[data-registration-field=\"commercial\"]')?.textContent,tax:node.querySelector('[data-registration-field=\"tax\"]')?.textContent,box:node.getBoundingClientRect().toJSON()});return {ar:side(ar),fr:side(fr),centerBox:center.getBoundingClientRect().toJSON(),centerPaymentCount:center.querySelectorAll('.invoice-payment-number').length,centerHasSideData:!!center.querySelector('.invoice-header-address,.invoice-header-registration'),outsideCenterPayments:!!root.querySelector('.invoice-header-ar .invoice-payment-groups,.invoice-header-fr .invoice-payment-groups')}})()");
+  assert.equal(identityLayout.ar.address,"\u0646\u0648\u0627\u0643\u0634\u0648\u0637 - \u0627\u0644\u0639\u0646\u0648\u0627\u0646 \u0627\u0644\u0639\u0631\u0628\u064a");
+  assert.equal(identityLayout.fr.address,"Nouakchott - Adresse francaise");
+  for(const side of [identityLayout.ar,identityLayout.fr]){assert(side.registration?.includes("RC-112233"));assert(side.tax?.includes("NIF-443322"))}
+  assert.notEqual(identityLayout.ar.registration,identityLayout.fr.registration);
+  assert.notEqual(identityLayout.ar.tax,identityLayout.fr.tax);
+  assert(!identityLayout.centerHasSideData&&!identityLayout.outsideCenterPayments);
+  assert.equal(identityLayout.centerPaymentCount,1);
+  assert(identityLayout.fr.box.right<=identityLayout.centerBox.left+1&&identityLayout.centerBox.right<=identityLayout.ar.box.left+1,"The three header columns do not overlap");
   await fill(".print-settings-row select","QA-Thermal-80");
   await click(".print-profile-card:has(.profile-thermal80)");
   const testButton=".print-settings-actions button";

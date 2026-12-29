@@ -158,7 +158,9 @@ export default function ActivityDetailView({ row }: { row: ActivityRow }) {
     if (row.entityType === "settings") return [
       ["اسم المحل", savedText(source.storeName)],
       ["الهاتف", savedText(source.storePhone)],
-      ["العنوان", savedText(source.storeAddress)],
+      ["العنوان", source.storeAddressAr===undefined&&source.storeAddressFr===undefined ? savedText(source.storeAddress) : ""],
+      ["activity.addressAr", savedText(source.storeAddressAr)],
+      ["activity.addressFr", savedText(source.storeAddressFr)],
       ["الرقم الضريبي", savedText(source.taxNumber)],
       ["activity.registrationNumber", savedText(source.registrationNumber)],
       ["activity.invoiceFooter", savedText(source.footerNote)],

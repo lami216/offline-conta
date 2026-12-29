@@ -69,8 +69,10 @@ test("specific system confirmations and official document metadata are localized
   assert.match(app, /tr\("stock\.transferDeleteConfirm"/);
   assert.match(app, /tr\("stock\.adjustmentDeleteConfirm"/);
   const documentSheet = app.slice(app.indexOf("function OfficialRecordSheet("), app.indexOf("function PrintableDocument("));
-  assert.match(documentSheet, /branding\.registrationNumber&&<div>\{t\("رقم السجل التجاري"\)\}/);
-  assert.match(documentSheet, /branding\.taxNumber&&<div>\{t\("الرقم الضريبي"\)\}/);
+  for (const locale of ["fr", "ar"]) {
+    assert.match(documentSheet, new RegExp('branding\\.registrationNumber&&<div data-registration-field="commercial">\\{translate\\("'+locale+'","رقم السجل التجاري"\\)\\}'));
+    assert.match(documentSheet, new RegExp('branding\\.taxNumber&&<div data-registration-field="tax">\\{translate\\("'+locale+'","الرقم الضريبي"\\)\\}'));
+  }
   assert.equal(translate("fr", "رقم السجل التجاري"), "Numéro d'enregistrement commercial");
   assert.equal(translate("fr", "الرقم الضريبي"), "Numéro fiscal");
   assert.match(app, /record\.partyCashDirection\?\(receive\?tr\("استلام من الطرف"\):tr\("دفع للطرف"\)\)/);
@@ -103,7 +105,7 @@ test("business identity settings use LocaleProvider translations and explicit bi
   const labels = {
     nameAr:["اسم المحل بالعربية","Nom du magasin en arabe"],nameFr:["اسم المحل بالفرنسية","Nom du magasin en français"],
     detailsAr:["معلومات إضافية بالعربية","Informations complémentaires en arabe"],detailsFr:["معلومات إضافية بالفرنسية","Informations complémentaires en français"],
-    phone:["أرقام الهاتف","Numéros de téléphone"],address:["العنوان","Adresse"],registration:["رقم السجل التجاري","N° de registre du commerce"],tax:["الرقم الضريبي","N° fiscal"],
+    phone:["أرقام الهاتف","Numéros de téléphone"],addressAr:["العنوان بالعربية","Adresse en arabe"],addressFr:["العنوان بالفرنسية","Adresse en français"],registration:["رقم السجل التجاري","N° de registre du commerce"],tax:["الرقم الضريبي","N° fiscal"],
     number:["رقم الدفع","Numéro de paiement"],methods:["وسائل الدفع المرتبطة بهذا الرقم","Moyens associés à ce numéro"],
   };
   for (const [key,[ar,fr]] of Object.entries(labels)) {
@@ -112,4 +114,6 @@ test("business identity settings use LocaleProvider translations and explicit bi
     assert.doesNotMatch(fr, /[\u0600-\u06FF]/);
     assert.match(identity,new RegExp("copy\\."+key+"\\b"));
   }
+  assert.equal(translate("fr", "activity.addressAr"), "Adresse en arabe");
+  assert.equal(translate("fr", "activity.addressFr"), "Adresse en français");
 });

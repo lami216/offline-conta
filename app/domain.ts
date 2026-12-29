@@ -265,6 +265,9 @@ export type InvoiceBrandingSettings = {
   storeLogoDataUrl: string;
   storePhone: string;
   storeAddress: string;
+  /** Explicit language variants; the legacy address remains readable for old builds/backups. */
+  storeAddressAr?: string;
+  storeAddressFr?: string;
   registrationNumber: string;
   taxNumber: string;
   footerNote: string;

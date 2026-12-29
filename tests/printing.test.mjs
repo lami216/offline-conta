@@ -93,6 +93,29 @@ test("A4 thumbnail is top-anchored and readable while invoice header supports lo
   assert.match(css,/\.invoice-header-ar\{grid-column:3;direction:rtl/);
 });
 
+test("A4 letterhead keeps each language's address and identifiers on its side, not the center",()=>{
+  const sheet=app.slice(app.indexOf("function OfficialRecordSheet"),app.indexOf("function PrintableDocument"));
+  const fr=sheet.slice(sheet.indexOf('className="invoice-header-language invoice-header-fr"'),sheet.indexOf('className="invoice-header-center"'));
+  const center=sheet.slice(sheet.indexOf('className="invoice-header-center"'),sheet.indexOf('className="invoice-header-language invoice-header-ar"'));
+  const ar=sheet.slice(sheet.indexOf('className="invoice-header-language invoice-header-ar"'),sheet.indexOf('className="invoice-header-thermal"'));
+  assert.match(sheet,/resolveInvoiceBrandingAddresses\(branding\)/);
+  assert.match(fr,/invoice-header-address" dir="auto">\{addresses\.fr\}/);
+  assert.match(ar,/invoice-header-address" dir="auto">\{addresses\.ar\}/);
+  for(const [column,locale] of [[fr,"fr"],[ar,"ar"]]){
+    assert.match(column,/invoice-header-registration/);
+    assert.ok(column.includes('translate("'+locale+'","رقم السجل التجاري")'));
+    assert.ok(column.includes('translate("'+locale+'","الرقم الضريبي")'));
+    assert.match(column,/data-registration-field="commercial"[\s\S]*?<bdi dir="auto">\{branding\.registrationNumber\}/);
+    assert.match(column,/data-registration-field="tax"[\s\S]*?<bdi dir="auto">\{branding\.taxNumber\}/);
+    assert.doesNotMatch(column,/invoice-payment-groups|invoice-header-phone|invoice-header-logo/);
+  }
+  assert.match(center,/invoice-header-logo[\s\S]*invoice-header-phone[\s\S]*invoice-payment-groups[\s\S]*invoice-payment-number/);
+  assert.doesNotMatch(center,/addresses\.|invoice-header-registration|registrationNumber|taxNumber|invoice-header-address/);
+  assert.match(css,/invoice-header-address\{[^}]*text-align:inherit/);
+  assert.match(css,/invoice-header-registration>div\{[^}]*text-align:inherit/);
+  assert.match(css,/\.invoice-payment-groups\{[^}]*flex-wrap:wrap[^}]*width:100%/);
+});
+
 test("invoice body remains exactly the accepted pre-header-change structure",()=>{
   const sheet=app.slice(app.indexOf("function OfficialRecordSheet"),app.indexOf("function PrintableDocument"));
   const start=sheet.indexOf('<div className="official-record-meta">'),end=sheet.indexOf("</article>",start);

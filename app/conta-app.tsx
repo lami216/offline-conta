@@ -82,7 +82,7 @@ import {
 } from "./domain";
 import { invoiceFontFamilies } from "../lib/invoice-branding";
 import { InvoiceIdentityFields, InvoicePaymentFields, invoiceHeaderGroupsAreValid } from "./invoice-header-settings";
-import { normalizeInvoicePaymentGroups, resolveInvoiceBrandingNames, invoicePaymentMethodLabels } from "./invoice-header";
+import { normalizeInvoicePaymentGroups, resolveInvoiceBrandingNames, resolveInvoiceBrandingAddresses, invoicePaymentMethodLabels } from "./invoice-header";
 import { PAYMENT_ICON_DATA_URIS } from "./payment-icon-data";
 import { defaultCurrencySettings, normalizeCurrencyCode, setDisplayCurrencyCode } from "../lib/currency-core";
 import { APP_LOGO_ALT, APP_LOGO_PATH, APP_NAME, APP_TAGLINE } from "../lib/app-brand";
@@ -110,7 +110,7 @@ import ProductName from "./product-name";
 import { useI18n } from "./i18n/provider";
 import { formatInvoiceDayLabel } from "./i18n/formatting";
 import type { Locale } from "./i18n/locale";
-import { tr, type MessageKey } from "./i18n/messages";
+import { tr, translate, type MessageKey } from "./i18n/messages";
 import ProductCategoryDialog from "./product-category-dialog";
 import { translateApiError } from "./i18n/api-errors";
 import OpeningStockHistory from "./opening-stock-history";
@@ -2873,9 +2873,10 @@ function OfficialRecordSheet({presentation,branding}:{presentation:OfficialPrese
   const {locale,t}=useI18n();
   const style={fontFamily:invoiceFontFamilies[branding.nameFont],fontSize:`${branding.nameFontSize}pt`,"--invoice-name-size":`${branding.nameFontSize}pt`,fontWeight:branding.nameFontWeight} as CSSProperties;
   const names=resolveInvoiceBrandingNames(branding);
+  const addresses=resolveInvoiceBrandingAddresses(branding);
   const primaryName=(locale==="ar"?names.ar||names.fr:names.fr||names.ar)||APP_NAME;
   const paymentGroups=normalizeInvoicePaymentGroups(branding.paymentGroups);
-  const storePhone=branding.storePhone.trim(),storeAddress=branding.storeAddress.trim(),phoneLines=storePhone.split(/[/;؛،,\n]+/u).map(part=>part.trim()).filter(Boolean);
+  const storePhone=branding.storePhone.trim(),phoneLines=storePhone.split(/[/;؛،,\n]+/u).map(part=>part.trim()).filter(Boolean);
   return <article className="official-record-sheet">
     <header className="official-record-header invoice-header-v2">
       <div className="invoice-header-a4">
@@ -2883,27 +2884,32 @@ function OfficialRecordSheet({presentation,branding}:{presentation:OfficialPrese
           <div className="invoice-header-language invoice-header-fr" lang="fr" dir="ltr">
             {names.fr&&<strong style={style}>{names.fr}</strong>}
             {branding.storeDetailsFr?.trim()&&<div className="invoice-header-details">{branding.storeDetailsFr}</div>}
+            {addresses.fr&&<div className="invoice-header-address" dir="auto">{addresses.fr}</div>}
+            {(branding.registrationNumber||branding.taxNumber)&&<div className="invoice-header-registration">
+              {branding.registrationNumber&&<div data-registration-field="commercial">{translate("fr","رقم السجل التجاري")}: <bdi dir="auto">{branding.registrationNumber}</bdi></div>}
+              {branding.taxNumber&&<div data-registration-field="tax">{translate("fr","الرقم الضريبي")}: <bdi dir="auto">{branding.taxNumber}</bdi></div>}
+            </div>}
           </div>
           <div className="invoice-header-center">
             {branding.storeLogoDataUrl&&<img className="invoice-header-logo" src={branding.storeLogoDataUrl} alt=""/>}
             {phoneLines.length>0&&<div className="invoice-header-phone" dir="ltr">{phoneLines.map((line,index)=><div key={index}>{line}</div>)}</div>}
+            {paymentGroups.length>0&&<div className="invoice-payment-groups" dir="ltr">
+              {paymentGroups.map(group=><div className="invoice-payment-group" key={group.number}>
+                <div className="invoice-payment-icons">{group.methods.map(method=><img className="invoice-payment-icon" key={method} src={PAYMENT_ICON_DATA_URIS[method]} alt={invoicePaymentMethodLabels[method][locale]}/>)}</div>
+                <div className="invoice-payment-number" dir="ltr">{group.number}</div>
+              </div>)}
+            </div>}
           </div>
           <div className="invoice-header-language invoice-header-ar" lang="ar" dir="rtl">
             {names.ar&&<strong style={style}>{names.ar}</strong>}
             {branding.storeDetailsAr?.trim()&&<div className="invoice-header-details">{branding.storeDetailsAr}</div>}
+            {addresses.ar&&<div className="invoice-header-address" dir="auto">{addresses.ar}</div>}
+            {(branding.registrationNumber||branding.taxNumber)&&<div className="invoice-header-registration">
+              {branding.registrationNumber&&<div data-registration-field="commercial">{translate("ar","رقم السجل التجاري")}: <bdi dir="auto">{branding.registrationNumber}</bdi></div>}
+              {branding.taxNumber&&<div data-registration-field="tax">{translate("ar","الرقم الضريبي")}: <bdi dir="auto">{branding.taxNumber}</bdi></div>}
+            </div>}
           </div>
         </div>
-        {storeAddress&&<div className="invoice-header-address" dir="auto">{storeAddress}</div>}
-        {(branding.registrationNumber||branding.taxNumber)&&<div className="invoice-header-registration">
-          {branding.registrationNumber&&<div>{t("رقم السجل التجاري")}: <bdi dir="auto">{branding.registrationNumber}</bdi></div>}
-          {branding.taxNumber&&<div>{t("الرقم الضريبي")}: <bdi dir="auto">{branding.taxNumber}</bdi></div>}
-        </div>}
-        {paymentGroups.length>0&&<div className="invoice-payment-groups" dir="ltr">
-          {paymentGroups.map(group=><div className="invoice-payment-group" key={group.number}>
-            <div className="invoice-payment-icons">{group.methods.map(method=><img className="invoice-payment-icon" key={method} src={PAYMENT_ICON_DATA_URIS[method]} alt={invoicePaymentMethodLabels[method][locale]}/>)}</div>
-            <div className="invoice-payment-number" dir="ltr">{group.number}</div>
-          </div>)}
-        </div>}
       </div>
       <div className="invoice-header-thermal">
         <strong className="invoice-thermal-store-name" style={style} dir="auto">{primaryName}</strong>

@@ -68,8 +68,9 @@ test("specific system confirmations and official document metadata are localized
   assert.match(app, /tr\("party\.movementDeleteConfirm"/);
   assert.match(app, /tr\("stock\.transferDeleteConfirm"/);
   assert.match(app, /tr\("stock\.adjustmentDeleteConfirm"/);
-  assert.match(app, /registrationLine=\[branding\.registrationNumber&&\`\$\{t\("رقم السجل التجاري"\)\}/);
-  assert.match(app, /branding\.taxNumber&&\`\$\{t\("الرقم الضريبي"\)\}/);
+  const documentSheet = app.slice(app.indexOf("function OfficialRecordSheet("), app.indexOf("function PrintableDocument("));
+  assert.match(documentSheet, /branding\.registrationNumber&&<div>\{t\("رقم السجل التجاري"\)\}/);
+  assert.match(documentSheet, /branding\.taxNumber&&<div>\{t\("الرقم الضريبي"\)\}/);
   assert.equal(translate("fr", "رقم السجل التجاري"), "Numéro d'enregistrement commercial");
   assert.equal(translate("fr", "الرقم الضريبي"), "Numéro fiscal");
   assert.match(app, /record\.partyCashDirection\?\(receive\?tr\("استلام من الطرف"\):tr\("دفع للطرف"\)\)/);
@@ -84,11 +85,31 @@ test("French import progress uses semantic phase keys while unknown source label
 });
 
 
-test("business identity settings use the LocaleProvider translator for system labels", () => {
+test("business identity settings use LocaleProvider translations and explicit bilingual header labels", () => {
   const settings = app.slice(app.indexOf("function GeneralSettings("), app.indexOf("function PrintSettingsPanel("));
+  const identity = read("../app/invoice-header-settings.tsx");
   assert.match(settings, /const \{locale,t\}=useI18n\(\)/);
-  for (const key of ["بيانات النشاط","اسم المحل","العنوان","رقم السجل التجاري","الرقم الضريبي","هوية المستندات","معلومات المستند","ملاحظة التذييل"]) {
+  assert.match(settings, /title=\{locale==="ar"\?"معلومات النشاط":"Informations du commerce"\}/);
+  assert.match(settings, /<InvoiceIdentityFields[^>]*locale=\{locale\}/);
+  assert.match(settings, /<InvoicePaymentFields[^>]*locale=\{locale\}/);
+  for (const key of ["هوية المستندات","معلومات المستند","ملاحظة التذييل"]) {
     assert.match(settings, new RegExp('t\\("'+key+'"\\)'));
     assert.doesNotMatch(translate("fr", key), /[\u0600-\u06FF]/);
+  }
+  for (const key of ["بيانات النشاط","اسم المحل","العنوان","رقم السجل التجاري","الرقم الضريبي"]) {
+    assert.doesNotMatch(translate("fr", key), /[\u0600-\u06FF]/);
+  }
+  assert.match(identity, /const copy=locale==="ar"\?\{/);
+  const labels = {
+    nameAr:["اسم المحل بالعربية","Nom du magasin en arabe"],nameFr:["اسم المحل بالفرنسية","Nom du magasin en français"],
+    detailsAr:["معلومات إضافية بالعربية","Informations complémentaires en arabe"],detailsFr:["معلومات إضافية بالفرنسية","Informations complémentaires en français"],
+    phone:["أرقام الهاتف","Numéros de téléphone"],address:["العنوان","Adresse"],registration:["رقم السجل التجاري","N° de registre du commerce"],tax:["الرقم الضريبي","N° fiscal"],
+    number:["رقم الدفع","Numéro de paiement"],methods:["وسائل الدفع المرتبطة بهذا الرقم","Moyens associés à ce numéro"],
+  };
+  for (const [key,[ar,fr]] of Object.entries(labels)) {
+    assert(identity.includes(key+':"'+ar+'"'),"Arabic "+key+" label exists");
+    assert(identity.includes(key+':"'+fr+'"'),"French "+key+" label exists");
+    assert.doesNotMatch(fr, /[\u0600-\u06FF]/);
+    assert.match(identity,new RegExp("copy\\."+key+"\\b"));
   }
 });

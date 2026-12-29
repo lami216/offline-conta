@@ -12,7 +12,7 @@ test("general invoice records open details before offering an explicit edit acti
 
   const detail = between("function DocumentDetail", "function InvoiceQuickBrowser");
   assert.match(detail, /onEdit\?: \(\) => void/);
-  assert.match(detail, /\{onEdit && \([\s\S]*className="primary" onClick=\{onEdit\}[\s\S]*<PencilLine \/>\s+تعديل الفاتورة/);
+  assert.match(detail, /\{onEdit && \([\s\S]*className="primary" disabled=\{outputBusy\} onClick=\{onEdit\}[\s\S]*<PencilLine \/>\s+تعديل الفاتورة/);
 });
 
 test("top-level invoice edit eligibility includes document and permission checks", () => {

@@ -68,7 +68,7 @@ export async function runMovementStatementScenarios({ cdp, command, database, sc
     const values = await evaluate(`({screen:[...document.querySelectorAll('.official-document-scroll .official-record-meta b')].map(e=>e.textContent),print:[...document.querySelectorAll('.document-print-portal .official-record-meta b')].map(e=>e.textContent)})`);
     assert(values.screen.includes(note)); assert(values.print.includes(note), 'Print presentation preserves the same statement as preview');
     if (capture) { layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: '.official-document-layout', name: 'movement-statement-preview-ar', widths: [1280, 480] })); await assertTextFits('.official-document-scroll .official-record-meta b', note); await evaluate('window.__smokeSetLocale("fr")'); layouts.push(...await captureControlLayouts({ cdp, screenshot, scope: '.official-document-layout', name: 'movement-statement-preview-fr', widths: [480] })); await assertTextFits('.official-document-scroll .official-record-meta b', note); await evaluate('window.__smokeSetLocale("ar")'); }
-    await exportExcel('.official-document-toolbar button.soft', note); await click('.official-document-toolbar button.back'); await until(() => evaluate('!document.querySelector(".official-document-layout")'), 'source preview closed');
+    await exportExcel('[data-invoice-output="export"]', note); await click('.official-document-toolbar button.back'); await until(() => evaluate('!document.querySelector(".official-document-layout")'), 'source preview closed');
   };
   const report = async (role, name) => {
     await view(role ? 'party-ledger' : 'financial-report', '.reports-workspace');

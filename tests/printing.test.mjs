@@ -1,19 +1,97 @@
 import test from "node:test";import assert from "node:assert/strict";import {readFileSync} from "node:fs";
+import nativePrinting from "../desktop/printing.cjs";
+const {makePrintOptions,trustedPrintingSender}=nativePrinting;
+const native=readFileSync(new URL("../desktop/printing.cjs",import.meta.url),"utf8"),headerSettings=readFileSync(new URL("../app/invoice-header-settings.tsx",import.meta.url),"utf8");
 const app=readFileSync(new URL("../app/conta-app.tsx",import.meta.url),"utf8"),printing=readFileSync(new URL("../app/printing.ts",import.meta.url),"utf8"),xlsx=readFileSync(new URL("../app/xlsx-export.ts",import.meta.url),"utf8"),css=readFileSync(new URL("../app/printing.css",import.meta.url),"utf8"),globals=readFileSync(new URL("../app/globals.css",import.meta.url),"utf8"),main=readFileSync(new URL("../desktop/main.cjs",import.meta.url),"utf8"),preload=readFileSync(new URL("../desktop/preload.cjs",import.meta.url),"utf8"),pkg=JSON.parse(readFileSync(new URL("../package.json",import.meta.url),"utf8"));
 test("printing supports one invoice source with three profiles",()=>{for(const profile of ["a4","thermal80","thermal58"])assert.match(printing,new RegExp(`\\"${profile}\\"`));assert.match(app,/function OfficialRecordSheet/);assert.match(app,/data-label=\{presentation\.columns/);assert.match(css,/data-print-profile="thermal80"/);assert.match(css,/data-print-profile="thermal58"/);assert.match(css,/data-print-profile="a4"/)});
-test("desktop printing bridge is narrow and packaged",()=>{for(const channel of ["alkarna:printing:list","alkarna:printing:get-settings","alkarna:printing:set-settings","alkarna:printing:print"]){assert.ok(main.includes(channel));assert.ok(preload.includes(channel))}assert.match(main,/getPrintersAsync/);assert.match(main,/event\.sender\.print/);assert.match(main,/silent,printBackground:true/);assert.equal(pkg.build.fileOptions.files.includes("desktop/preload.cjs"),true);assert.doesNotMatch(preload,/require\(['\"](?:node:fs|child_process|node:child_process)/)});
-test("automatic printing no longer removes print mode immediately",()=>{assert.match(app,/printPreparedDocument\(await loadPrintSettings\(\), true\)/);assert.doesNotMatch(app,/window\.print\(\); root\.classList\.remove\("print-document-mode"\)/);assert.match(printing,/document\.fonts\?\.ready/);assert.match(printing,/afterprint/)});
-test("general settings exposes printer, three previews and test print",()=>{assert.match(app,/function PrintSettingsPanel/);assert.match(app,/PRINT_PROFILES\.map/);assert.match(app,/PrintSettingsPanel branding=\{branding\}/);assert.match(app,/print-profile-preview/);assert.match(app,/printPreparedDocument\(settings,false\)/)});
-test("printer choice is device local and defaults to A4 Windows printer",()=>{assert.match(main,/printing-settings\.json/);assert.match(main,/DEFAULT_PRINT_SETTINGS=\{deviceName:null,profile:'a4'\}/);assert.match(printing,/DEFAULT_PRINT_SETTINGS: PrintSettings = \{ deviceName: null, profile: "a4" \}/)});
+test("desktop printing bridge is narrow and packaged",()=>{
+  for(const channel of ["alkarna:printing:list","alkarna:printing:get-settings","alkarna:printing:set-settings","alkarna:printing:print","alkarna:printing:test"]){
+    assert.ok(native.includes(channel));assert.ok(preload.includes(channel));
+  }
+  assert.match(main,/require\(['"]\.\/printing\.cjs['"]\)/);
+  assert.match(main,/registerPrintingHandlers\(\{ipcMain,service:printingService,getWindow:\(\)=>window,getOrigin:\(\)=>serverUrl/);
+  assert.match(native,/sender\.getPrintersAsync\(\)/);
+  assert.match(native,/sender\.print\(options,/);
+  assert.match(native,/silent,\s*printBackground:\s*true/);
+  for(const path of ["desktop/preload.cjs","desktop/printing.cjs"])assert.ok(pkg.build.fileOptions.files.includes(path),path);
+  assert.doesNotMatch(preload,/require\(['"](?:node:fs|child_process|node:child_process)/);
+  assert.doesNotMatch(preload,/ipcRenderer\.(?:send|sendSync|on)\(/);
+  assert.match(native,/if \(!trusted\(event\)\)/);
+  const mainFrame={url:"http://127.0.0.1:43210"},sender={mainFrame},owner={webContents:sender,isDestroyed:()=>false},origin=mainFrame.url;
+  assert.equal(trustedPrintingSender({sender,senderFrame:mainFrame},owner,origin),true);
+  assert.equal(trustedPrintingSender({sender,senderFrame:{url:origin}},owner,origin),false);
+  assert.equal(trustedPrintingSender({sender:{mainFrame},senderFrame:mainFrame},owner,origin),false);
+  assert.equal(trustedPrintingSender({sender,senderFrame:mainFrame},owner,"http://127.0.0.1:12345"),false);
+});
+test("automatic printing no longer removes print mode immediately",()=>{
+  assert.match(app,/printPreparedDocument\(await loadPrintSettings\(\),\s*true,\s*INVOICE_PRINT_TARGETS\.auto\)/);
+  assert.doesNotMatch(app,/window\.print\(\);\s*root\.classList\.remove\("print-document-mode"\)/);
+  assert.match(printing,/document\.fonts\?\.ready/);
+  assert.match(printing,/image\.decode\(\)/);
+  assert.match(printing,/afterprint/);
+  assert.match(printing,/querySelectorAll<HTMLElement>\(targetSelector\)[\s\S]*targets\.length !== 1/);
+  const prepared=printing.slice(printing.indexOf("async function withPreparedTarget"),printing.indexOf("async function printPreparedTarget"));
+  assert.match(prepared,/target\.classList\.add\("print-active-target"\)[\s\S]*root\.classList\.add\(modeClass\)[\s\S]*await waitForPrintAssets\(target\)[\s\S]*return await action\(normalized, target\)[\s\S]*finally[\s\S]*target\?\.classList\.remove\("print-active-target"\)[\s\S]*root\.classList\.remove\(modeClass\)/);
+  assert.match(css,/body>\.document-print-portal:not\(\.print-active-target\)\{display:none!important\}/);
+});
+test("general settings exposes printer, three previews and test print",()=>{
+  assert.match(app,/function PrintSettingsPanel/);assert.match(app,/PRINT_PROFILES\.map/);
+  assert.match(app,/PrintSettingsPanel branding=\{branding\}/);assert.match(app,/print-profile-preview/);
+  const panel=app.slice(app.indexOf("function PrintSettingsPanel"),app.indexOf("function DataSettings"));
+  assert.match(panel,/setTestJob\(\{sample,branding:\{\.\.\.branding\}\}\)[\s\S]*const saved=await testPreparedDocument\(tested\);setSettings\(saved\);setSavedSettings\(saved\)/);
+  assert.match(panel,/data-invoice-print="test"[\s\S]*OfficialRecordSheet presentation=\{testJob\.sample\} branding=\{testJob\.branding\}/);
+  assert.doesNotMatch(panel,/savePrintSettings|printPreparedDocument\(/);
+  const testPrint=printing.slice(printing.indexOf("export async function testPreparedDocument"),printing.indexOf("export async function printPreparedReport"));
+  assert.match(testPrint,/targetSelector = INVOICE_PRINT_TARGETS\.test/);
+  assert.match(testPrint,/await window\.alkarnaPrinting\.test\(/);
+  assert.match(native,/const silent = test \|\| value\?\.silent === true/);
+  assert.match(native,/const result = await sendPrint\(sender, settings, value, silent\);[\s\S]*if \(!result\.ok \|\| !test\) return result;[\s\S]*settings: await persist\(settings\)/);
+});
+test("printer choice is device local and defaults to A4 Windows printer",()=>{
+  assert.match(main,/createPrintingService\(\{getUserData:\(\)=>app\.getPath\('userData'\)/);
+  assert.match(native,/join\(getUserData\(\), 'printing-settings\.json'\)/);
+  assert.match(native,/DEFAULT_PRINT_SETTINGS\s*=\s*\{\s*deviceName:\s*null,\s*profile:\s*'a4'\s*\}/);
+  assert.match(printing,/DEFAULT_PRINT_SETTINGS: PrintSettings = \{ deviceName: null, profile: "a4" \}/);
+  assert.match(native,/if \(!saved\.deviceName\) return failure\('printer-not-configured'\)/);
+  assert.match(native,/resolveDestination\(sender, settings, test, silent\)/);
+});
 
 test("invoice header remains printable",()=>{assert.doesNotMatch(globals,/@media print\s*\{\s*\.sidebar,\s*header,/);assert.match(globals,/@media print\s*\{\s*\.sidebar,\s*\.page-bar,/)});
 test("print profile thumbnails show whole sheets and open a large preview",()=>{assert.match(css,/Preview fidelity v2/);assert.match(css,/print-preview-lightbox/);assert.match(css,/translate\(-50%,-50%\) scale/);assert.match(printing,/installPrintProfilePreviewLightbox/);assert.match(printing,/cloneNode\(true\)/)});
-test("thermal jobs use real roll widths with measured height and safe fallback",()=>{assert.match(printing,/thermalPaperHeightMicrons/);assert.match(printing,/paperHeightMicrons/);assert.match(main,/thermal80:80000/);assert.match(main,/thermal58:58000/);assert.match(main,/pageSize:\{width:thermalWidth,height:thermalHeight\}/);assert.match(main,/retry print profile=/)});
+test("thermal jobs use real roll widths with measured height and safe fallback",()=>{
+  assert.match(printing,/thermalPaperHeightMicrons/);assert.match(printing,/sheet\.scrollHeight/);
+  assert.match(printing,/paperHeightMicrons/);
+  for(const [profile,width] of [["thermal80",80000],["thermal58",58000]]){
+    const settings={deviceName:"POS",profile};
+    assert.deepEqual(makePrintOptions(settings,{paperHeightMicrons:125000},true).pageSize,{width,height:125000});
+    assert.deepEqual(makePrintOptions(settings,{paperHeightMicrons:1},true).pageSize,{width,height:50000});
+    assert.deepEqual(makePrintOptions(settings,{paperHeightMicrons:1000001},true).pageSize,{width,height:1000000});
+    assert.equal(makePrintOptions(settings,{},true).usePrinterDefaultPageSize,true);
+    assert.equal(makePrintOptions(settings,{paperHeightMicrons:Infinity},true).pageSize,undefined);
+  }
+  assert.match(native,/if \(result\.ok \|\| result\.error !== 'invalid-printer-settings' \|\| typeof options\.pageSize !== 'object'\) return result;/);
+  assert.match(native,/const fallback = \{ \.\.\.options, usePrinterDefaultPageSize: true \};\s*delete fallback\.pageSize;\s*log\(/);
+});
 
-test("A4 thumbnail is top-anchored and readable while invoice header supports logo plus phones",()=>{assert.match(css,/profile-a4[\s\S]*top:6px!important[\s\S]*scale\(\.165\)/);assert.match(css,/profile-a4[\s\S]*transform-origin:top center!important/);assert.match(app,/official-record-logo/);assert.match(app,/official-brand-phone/);assert.match(app,/storeLogoDataUrl/);assert.match(app,/أرقام الهواتف/)});
+test("A4 thumbnail is top-anchored and readable while invoice header supports logo plus phones",()=>{
+  assert.match(css,/profile-a4[\s\S]*top:6px!important[\s\S]*scale\(\.165\)/);
+  assert.match(css,/profile-a4[\s\S]*transform-origin:top center!important/);
+  const sheet=app.slice(app.indexOf("function OfficialRecordSheet"),app.indexOf("function PrintableDocument"));
+  assert.match(sheet,/invoice-header-languages" dir="ltr"/);
+  assert.match(sheet,/invoice-header-fr" lang="fr" dir="ltr"/);
+  assert.match(sheet,/invoice-header-ar" lang="ar" dir="rtl"/);
+  assert.match(sheet,/invoice-header-logo" src=\{branding\.storeLogoDataUrl\}/);
+  assert.match(sheet,/invoice-header-phone" dir="ltr"/);
+  assert.match(sheet,/invoice-header-address" dir="auto"/);
+  assert.match(sheet,/<\/header>\s*<section className="official-record-identity invoice-document-identity">[\s\S]*<h1>\{presentation\.title\}<\/h1>/);
+  assert.match(headerSettings,/أرقام الهاتف/);assert.match(headerSettings,/Numéros de téléphone/);
+  assert.match(headerSettings,/dir="ltr" inputMode="tel"[^>]*value=\{branding\.storePhone\}/);
+  assert.match(css,/\.invoice-header-fr\{grid-column:1;direction:ltr/);
+  assert.match(css,/\.invoice-header-ar\{grid-column:3;direction:rtl/);
+});
 
 test("report printing is portrait, isolated from pagination, and never prints the loading overlay",()=>{
-  assert.match(main,/pageSize:'A4',landscape:false/);
+  assert.deepEqual(makePrintOptions({deviceName:null,profile:"a4"},{},false),{silent:false,printBackground:true,pageSize:"A4",landscape:false});
   assert.match(globals,/@page report\{size:A4 portrait;margin:10mm 12mm\}/);
   assert.match(globals,/html\.print-report-mode body>\.report-print-portal\{display:block!important\}/);
   assert.match(globals,/\.sidebar,\.page-bar,\.no-print,\.toast,\.report-loading\{display:none!important\}/);
@@ -41,7 +119,7 @@ test("inventory, movement, and overview printing use dedicated A4 portals",()=>{
 
 
 test("manual output buttons offer printer, direct PDF, and real Excel while automatic invoice printing stays direct",()=>{
-  for(const channel of ["alkarna:printing:pdf","alkarna:export:save"]){assert.ok(main.includes(channel));assert.ok(preload.includes(channel))}
+  for(const channel of ["alkarna:printing:pdf","alkarna:export:save"]){assert.ok(native.includes(channel));assert.ok(preload.includes(channel))}
   assert.match(main,/printToPDF/);
   assert.match(main,/showSaveDialog/);
   assert.match(app,/function OutputChoiceDialog/);
@@ -50,7 +128,8 @@ test("manual output buttons offer printer, direct PDF, and real Excel while auto
   assert.match(app,/savePreparedWorkspacePdf/);
   assert.match(app,/savePreparedReportPdf/);
   assert.match(app,/saveExcelFile\(base,createXlsx/);
-  assert.match(app,/printPreparedDocument\(await loadPrintSettings\(\), true\)/);
+  assert.match(app,/printPreparedDocument\(await loadPrintSettings\(\),\s*true,\s*INVOICE_PRINT_TARGETS\.auto\)/);
+  assert.match(app,/printPreparedDocument\(await loadPrintSettings\(\),\s*true,\s*INVOICE_PRINT_TARGETS\.detail\)/);
   assert.match(xlsx,/PK|0x04034b50/);
   assert.match(xlsx,/application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet\.main\+xml/);
 });

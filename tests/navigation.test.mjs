@@ -95,7 +95,7 @@ test("traceable records open details first and expose a source-navigation action
   const source=normalizePresentationSource(await readFile(new URL("../app/conta-app.tsx",import.meta.url),"utf8"));
   assert.match(source,/function DocumentDetail\([^)]*onSource/);
   assert.match(source,/onSource&&!onEdit&&\(sourceUnavailable\?<button[^>]*disabled/);
-  assert.match(source,/:<button className="primary" onClick=\{onSource\}>الانتقال إلى المصدر<\/button>/);
+  assert.match(source,/:<button className="primary" disabled=\{outputBusy\} onClick=\{onSource\}>الانتقال إلى المصدر<\/button>/);
   assert.match(source,/document\.status==="voided"\?"المستند ملغى — المصدر غير متاح"/);
   assert.match(source,/const openDocumentSource = async \(document: DocumentRecord\)/);
   for(const mapping of [
@@ -153,11 +153,26 @@ test("bank movement detail falls back locally when its source document is outsid
   assert.match(source,/if\(documentBacked&&documentVisible\)\{void openDoc\(movement\.documentId\);return\}setDetail/);
 });
 
-test("print-after-save never mounts a printable document from a missing bootstrap row", async () => {
+test("print-after-save fetches the exact posted invoice and never mounts a missing record", async () => {
   const source=normalizePresentationSource(await readFile(new URL("../app/conta-app.tsx",import.meta.url),"utf8"));
-  assert.match(source,/const autoPrintDocument=autoPrintId\?data\.documents\.find\(document=>document\.id===autoPrintId\)\?\?null:null/);
-  assert.match(source,/\{autoPrintDocument && <PrintableDocument document=\{autoPrintDocument\} data=\{data\} \/>\}/);
-  assert.doesNotMatch(source,/data\.documents\.find\(document => document\.id === autoPrintId\)!/);
+  const queue=source.slice(source.indexOf("function useInvoicePrintQueue("),source.indexOf("export default function ContaApp("));
+  assert.ok(queue.length>0);
+  // A newly saved invoice can be outside the bounded bootstrap history. Fetch
+  // the exact committed invoice ID, requiring a posted sale/purchase result.
+  assert.match(queue,/fetch\("\/api\/history\?resource=documents&id="\+encodeURIComponent\(request\.documentId\)\+"&pageSize=1",\{cache:"no-store",signal,headers:cloudHeaders\(data\.cloud\)\}\)/);
+  assert.match(queue,/const record=result\.rows\.find\(item=>item\.id===request\.documentId&&item\.status==="posted"&&\(item\.kind==="sale"\|\|item\.kind==="purchase"\)\);/);
+  assert.match(queue,/if\(!record\)throw new Error\("print-target-not-ready"\);\s*return \{requestId:request\.requestId,record,snapshot:data\};/);
+  assert.doesNotMatch(queue,/data\.documents\.find|result\.rows\[0\]/);
+  // Only a successful lookup can mount the document; missing/failed lookups
+  // notify the operator and remove that exact queue entry.
+  assert.match(queue,/void fetchAutoPrintRecord\(pending,controller\.signal\)\.then\(prepared=>\{\s*if\(!controller\.signal\.aborted\)setJob\(prepared\);\s*\}\)\.catch\(reason=>\{\s*if\(controller\.signal\.aborted\)return;\s*printFailureNotice\(reason\);\s*setQueue\(current=>current\.filter\(item=>item\.requestId!==pending\.requestId\)\);/);
+  assert.match(queue,/portal:job\?<PrintableDocument document=\{job\.record\} data=\{job\.snapshot\} printKey="auto"\/>:null/);
+  assert.match(source,/\{invoicePrintPortal\}/);
+  assert.match(queue,/printPreparedDocument\(await loadPrintSettings\(\),true,INVOICE_PRINT_TARGETS\.auto\)/);
+  // Retain each committed print request, and only clear the completed job.
+  assert.match(queue,/setQueue\(current=>\[\.\.\.current,\{requestId,documentId\}\]\)/);
+  assert.match(queue,/const pending=queue\[0\]/);
+  assert.match(queue,/finally\{if\(!disposed\)\{setJob\(null\);setQueue\(current=>current\.filter\(item=>item\.requestId!==job\.requestId\)\)\}\}/);
 });
 
 

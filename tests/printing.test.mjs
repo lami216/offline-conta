@@ -97,7 +97,8 @@ test("A4 letterhead keeps each language's address and identifiers on its side, n
   const sheet=app.slice(app.indexOf("function OfficialRecordSheet"),app.indexOf("function PrintableDocument"));
   const fr=sheet.slice(sheet.indexOf('className="invoice-header-language invoice-header-fr"'),sheet.indexOf('className="invoice-header-center"'));
   const center=sheet.slice(sheet.indexOf('className="invoice-header-center"'),sheet.indexOf('className="invoice-header-language invoice-header-ar"'));
-  const ar=sheet.slice(sheet.indexOf('className="invoice-header-language invoice-header-ar"'),sheet.indexOf('className="invoice-header-thermal"'));
+  const ar=sheet.slice(sheet.indexOf('className="invoice-header-language invoice-header-ar"'),sheet.indexOf('{paymentGroups.length>0&&'));
+  const payments=sheet.slice(sheet.indexOf('{paymentGroups.length>0&&'),sheet.indexOf('className="invoice-header-thermal"'));
   assert.match(sheet,/resolveInvoiceBrandingAddresses\(branding\)/);
   assert.match(fr,/invoice-header-address" dir="auto">\{addresses\.fr\}/);
   assert.match(ar,/invoice-header-address" dir="auto">\{addresses\.ar\}/);
@@ -109,11 +110,45 @@ test("A4 letterhead keeps each language's address and identifiers on its side, n
     assert.match(column,/data-registration-field="tax"[\s\S]*?<bdi dir="auto">\{branding\.taxNumber\}/);
     assert.doesNotMatch(column,/invoice-payment-groups|invoice-header-phone|invoice-header-logo/);
   }
-  assert.match(center,/invoice-header-logo[\s\S]*invoice-header-phone[\s\S]*invoice-payment-groups[\s\S]*invoice-payment-number/);
+  assert.match(center,/invoice-header-logo[\s\S]*invoice-header-phone/);
+  assert.doesNotMatch(center,/invoice-payment-groups/);
+  assert.match(payments,/invoice-payment-groups[\s\S]*invoice-payment-icons[\s\S]*invoice-payment-number/);
+  assert.doesNotMatch(payments,/addresses\.|invoice-header-registration|invoice-header-address|registrationNumber|taxNumber/);
   assert.doesNotMatch(center,/addresses\.|invoice-header-registration|registrationNumber|taxNumber|invoice-header-address/);
   assert.match(css,/invoice-header-address\{[^}]*text-align:inherit/);
   assert.match(css,/invoice-header-registration>div\{[^}]*text-align:inherit/);
-  assert.match(css,/\.invoice-payment-groups\{[^}]*flex-wrap:wrap[^}]*width:100%/);
+  assert.match(css,/\.invoice-payment-groups\{[^}]*grid-column:1\/-1[^}]*grid-row:2[^}]*justify-content:center[^}]*flex-wrap:wrap[^}]*width:100%/);
+});
+
+
+test("letterhead divider closes business identity; document type, accounting date and reference follow it",()=>{
+  const sheet=app.slice(app.indexOf("function OfficialRecordSheet"),app.indexOf("function PrintableDocument"));
+  const header=sheet.slice(sheet.indexOf("<header"),sheet.indexOf("</header>"));
+  assert.match(header,/invoice-header-languages" dir="ltr"[\s\S]*invoice-payment-groups[\s\S]*invoice-payment-number/);
+  assert.doesNotMatch(header,/presentation\.title|presentation\.meta/);
+  assert.match(sheet,/<\/header>\s*<section className="official-record-document-heading">[\s\S]*<h1>\{presentation\.title\}<\/h1>[\s\S]*presentation\.meta\.slice\(0,2\)/);
+  assert.match(css,/\.official-record-sheet \.official-record-header\.invoice-header-v2\{[^}]*border-bottom:1px solid #555/);
+  assert.doesNotMatch(css,/\.official-record-document-heading\{[^}]*border-bottom/);
+  assert.match(css,/\.official-record-header\.invoice-header-v2\{[^}]*border-bottom:1px dashed #777/);
+});
+
+test("letterhead uses fixed locale-specific fonts, width-adaptive names and prominent phone/payment numbers",()=>{
+  const sheet=app.slice(app.indexOf("function OfficialRecordSheet"),app.indexOf("function PrintableDocument"));
+  assert.doesNotMatch(sheet,/branding\.nameFont|invoiceFontFamilies/);
+  assert.match(sheet,/nameStyle=\(value:string,language:"fr"\|"ar"\)=>\(\{"--invoice-name-measure":Math\.max\(1,Array\.from\(value\.trim\(\)\)\.length/);
+  assert.match(sheet,/style=\{nameStyle\(names\.fr,"fr"\)\}/);
+  assert.match(sheet,/style=\{nameStyle\(names\.ar,"ar"\)\}/);
+  assert.match(css,/\.invoice-header-fr\{[^}]*font-family:"Times New Roman",serif/);
+  assert.match(css,/\.invoice-header-ar\{[^}]*font-family:"Traditional Arabic",Tahoma,Arial,sans-serif/);
+  assert.match(css,/\.invoice-header-language\{[^}]*container-type:inline-size/);
+  assert.match(css,/\.invoice-header-language strong\{[^}]*overflow-wrap:anywhere[^}]*font-size:clamp\(18px,calc\(100cqw \/ var\(--invoice-name-measure,1\)\),38px\)/);
+  assert.match(css,/\.invoice-header-phone\{[^}]*font-size:22px/);
+  assert.match(css,/\.invoice-header-center:not\(:has\(\.invoice-header-logo\)\) \.invoice-header-phone\{font-size:26px;font-size:clamp\(22px,11\.5cqw,30px\)/);
+  assert.match(css,/\.invoice-payment-number\{[^}]*font-size:18px/);
+  assert.match(css,/\.invoice-header-a4\{display:none!important\}/);
+  const thermal=sheet.slice(sheet.indexOf('className="invoice-header-thermal"'),sheet.indexOf("</header>"));
+  assert.match(thermal,/invoice-thermal-store-name[\s\S]*invoice-header-phone/);
+  assert.doesNotMatch(thermal,/invoice-payment-groups|invoice-header-logo/);
 });
 
 test("invoice body remains exactly the accepted pre-header-change structure",()=>{

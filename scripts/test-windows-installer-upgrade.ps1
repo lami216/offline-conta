@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Refusing installer test outside a disposable hosted Windows runner' }
 $pkg = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
 if ($Edition -eq 'standard') {
-  $repo='lami216/offline-conta'; $baselineVersion='0.1.43'; $expectedVersion='0.1.44'; $priorHash='4E74D862C7142D60D106AF500D6290FD0C61C69C2AB1E354F3A92E5E0A79C4B3'
+  $repo='lami216/offline-conta'; $baselineVersion='0.1.44'; $expectedVersion='0.1.45'; $priorHash='C235666DCE40A29362C37C2E38805607F3689002A87AA9814206B70954F91F5C'
   $profileName='الكرنه'; $exeName='الكرنه.exe'; $databaseName='alkarna.sqlite'; $guid=$null; $name='alkarna-desktop'; $appId='mr.alkarna.desktop'
 } else {
   $repo='lami216/contaparfume'; $baselineVersion='0.1.43'; $expectedVersion='0.1.44'; $priorHash='E9DF6E7DC9E97A723CE51EFD89D1FB2E70C61ECF3903AF0F5ACD27B1F714DA19'

@@ -80,7 +80,7 @@ import {
   type PaymentAccount,
   type InvoiceBrandingSettings,
 } from "./domain";
-import { invoiceFontFamilies } from "../lib/invoice-branding";
+
 import { InvoiceIdentityFields, InvoicePaymentFields, invoiceHeaderGroupsAreValid } from "./invoice-header-settings";
 import { normalizeInvoicePaymentGroups, resolveInvoiceBrandingNames, resolveInvoiceBrandingAddresses, invoicePaymentMethodLabels } from "./invoice-header";
 import { PAYMENT_ICON_DATA_URIS } from "./payment-icon-data";
@@ -812,7 +812,7 @@ function GeneralSettings({data,reload}:{data:BootstrapData;reload:(options?:{blo
       </div>
     </FramedSection>}
     <FramedSection title={t("العملة")} className="currency-settings"><div className="branding-fields"><label>{t("العملة الافتراضية")}<select disabled={!canBrand||currencySaving} value={currency.code} onChange={event=>void persistCurrency({...currency,code:event.target.value})}>{currency.availableCodes.map(code=><option key={code} value={code}>{code}</option>)}</select></label><div><label htmlFor="new-currency-code">{t("إضافة عملة جديدة")}</label><div className="admin-actions"><input id="new-currency-code" inputMode="text" autoCapitalize="characters" maxLength={3} disabled={!canBrand||currencySaving} value={newCurrencyCode} placeholder="USD" aria-label={t("رمز العملة")} onChange={event=>setNewCurrencyCode(event.target.value.toUpperCase().replace(/[^A-Z]/g,"").slice(0,3))} onKeyDown={event=>{if(event.key==="Enter"&&newCurrencyCode.length===3){event.preventDefault();void addCurrency()}}}/><button type="button" className="soft" disabled={!canBrand||currencySaving||newCurrencyCode.length!==3} onClick={()=>void addCurrency()}>{t("إضافة واختيار")}</button></div></div></div><small className="business-field-hint">{t("currency.displayOnlyHint")}</small></FramedSection>
-    <FramedSection title={t("هوية المستندات")} className="branding-settings"><div className="branding-logo-setting"><div className="branding-logo-swatch">{branding.storeLogoDataUrl?<img src={branding.storeLogoDataUrl} alt=""/>:<span>{locale==="ar"?"لا يوجد شعار":"Aucun logo"}</span>}</div><div className="branding-logo-actions"><strong>{locale==="ar"?"شعار الفاتورة":"Logo de la facture"}</strong><small>{locale==="ar"?"يظهر في الوسط بين الاسمين في فاتورة A4":"Centré entre les deux noms sur la facture A4"}</small><div><label className="file-button branding-logo-upload">{locale==="ar"?"رفع صورة":"Choisir une image"}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={!canBrand} onChange={event=>{const file=event.currentTarget.files?.[0]??null;event.currentTarget.value="";void chooseLogo(file)}}/></label>{branding.storeLogoDataUrl&&<button className="soft" type="button" disabled={!canBrand} onClick={()=>setBranding(current=>({...current,storeLogoDataUrl:""}))}>{locale==="ar"?"إزالة الصورة":"Supprimer l’image"}</button>}</div></div></div><div className="branding-fields"><label>{t("نوع الخط")}<select value={branding.nameFont} disabled={!canBrand} onChange={e=>setBranding({...branding,nameFont:e.target.value as typeof branding.nameFont})}><option value="tahoma">{t("Tahoma — تاهوما")}</option><option value="arial">{t("Arial — أريال")}</option><option value="segoe-ui">Segoe UI</option><option value="times-new-roman">Times New Roman</option></select></label><label>{t("حجم اسم المحل")}<input type="number" min="16" max="32" value={branding.nameFontSize} disabled={!canBrand} onChange={e=>setBranding({...branding,nameFontSize:Number(e.target.value)})}/></label><label>{t("سماكة الخط")}<select value={branding.nameFontWeight} disabled={!canBrand} onChange={e=>setBranding({...branding,nameFontWeight:Number(e.target.value) as 400|600|800})}><option value="400">{t("عادي")}</option><option value="600">{t("متوسط")}</option><option value="800">{t("عريض")}</option></select></label></div></FramedSection>
+    <FramedSection title={t("هوية المستندات")} className="branding-settings"><div className="branding-logo-setting"><div className="branding-logo-swatch">{branding.storeLogoDataUrl?<img src={branding.storeLogoDataUrl} alt=""/>:<span>{locale==="ar"?"لا يوجد شعار":"Aucun logo"}</span>}</div><div className="branding-logo-actions"><strong>{locale==="ar"?"شعار الفاتورة":"Logo de la facture"}</strong><small>{locale==="ar"?"يظهر في الوسط بين الاسمين في فاتورة A4":"Centré entre les deux noms sur la facture A4"}</small><div><label className="file-button branding-logo-upload">{locale==="ar"?"رفع صورة":"Choisir une image"}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={!canBrand} onChange={event=>{const file=event.currentTarget.files?.[0]??null;event.currentTarget.value="";void chooseLogo(file)}}/></label>{branding.storeLogoDataUrl&&<button className="soft" type="button" disabled={!canBrand} onClick={()=>setBranding(current=>({...current,storeLogoDataUrl:""}))}>{locale==="ar"?"إزالة الصورة":"Supprimer l’image"}</button>}</div></div></div></FramedSection>
     <FramedSection title={locale==="ar"?"أرقام وسائل الدفع على الفاتورة":"Numéros de paiement sur la facture"}><InvoicePaymentFields branding={branding} onChange={updateBranding} disabled={!canBrand||saving} locale={locale}/></FramedSection>
     <FramedSection title={t("معلومات المستند")} className="document-info-settings"><label>{t("ملاحظة التذييل")}<textarea maxLength={160} disabled={!canBrand} value={branding.footerNote} onChange={e=>setBranding({...branding,footerNote:e.target.value})}/></label></FramedSection>
     <PrintSettingsPanel branding={branding}/>
@@ -2871,7 +2871,7 @@ function buildDocumentBodyPresentation(record:DocumentRecord,data:BootstrapData)
 }
 function OfficialRecordSheet({presentation,branding}:{presentation:OfficialPresentation;branding:InvoiceBrandingSettings}){
   const {locale,t}=useI18n();
-  const style={fontFamily:invoiceFontFamilies[branding.nameFont],fontSize:`${branding.nameFontSize}pt`,"--invoice-name-size":`${branding.nameFontSize}pt`,fontWeight:branding.nameFontWeight} as CSSProperties;
+  const nameStyle=(value:string,language:"fr"|"ar")=>({"--invoice-name-measure":Math.max(1,Array.from(value.trim()).length*(language==="ar"?0.43:0.58))} as CSSProperties);
   const names=resolveInvoiceBrandingNames(branding);
   const addresses=resolveInvoiceBrandingAddresses(branding);
   const primaryName=(locale==="ar"?names.ar||names.fr:names.fr||names.ar)||APP_NAME;
@@ -2882,7 +2882,7 @@ function OfficialRecordSheet({presentation,branding}:{presentation:OfficialPrese
       <div className="invoice-header-a4">
         <div className="invoice-header-languages" dir="ltr">
           <div className="invoice-header-language invoice-header-fr" lang="fr" dir="ltr">
-            {names.fr&&<strong style={style}>{names.fr}</strong>}
+            {names.fr&&<strong style={nameStyle(names.fr,"fr")}>{names.fr}</strong>}
             {branding.storeDetailsFr?.trim()&&<div className="invoice-header-details">{branding.storeDetailsFr}</div>}
             {addresses.fr&&<div className="invoice-header-address" dir="auto">{addresses.fr}</div>}
             {(branding.registrationNumber||branding.taxNumber)&&<div className="invoice-header-registration">
@@ -2893,15 +2893,9 @@ function OfficialRecordSheet({presentation,branding}:{presentation:OfficialPrese
           <div className="invoice-header-center">
             {branding.storeLogoDataUrl&&<img className="invoice-header-logo" src={branding.storeLogoDataUrl} alt=""/>}
             {phoneLines.length>0&&<div className="invoice-header-phone" dir="ltr">{phoneLines.map((line,index)=><div key={index}>{line}</div>)}</div>}
-            {paymentGroups.length>0&&<div className="invoice-payment-groups" dir="ltr">
-              {paymentGroups.map(group=><div className="invoice-payment-group" key={group.number}>
-                <div className="invoice-payment-icons">{group.methods.map(method=><img className="invoice-payment-icon" key={method} src={PAYMENT_ICON_DATA_URIS[method]} alt={invoicePaymentMethodLabels[method][locale]}/>)}</div>
-                <div className="invoice-payment-number" dir="ltr">{group.number}</div>
-              </div>)}
-            </div>}
           </div>
           <div className="invoice-header-language invoice-header-ar" lang="ar" dir="rtl">
-            {names.ar&&<strong style={style}>{names.ar}</strong>}
+            {names.ar&&<strong style={nameStyle(names.ar,"ar")}>{names.ar}</strong>}
             {branding.storeDetailsAr?.trim()&&<div className="invoice-header-details">{branding.storeDetailsAr}</div>}
             {addresses.ar&&<div className="invoice-header-address" dir="auto">{addresses.ar}</div>}
             {(branding.registrationNumber||branding.taxNumber)&&<div className="invoice-header-registration">
@@ -2909,10 +2903,16 @@ function OfficialRecordSheet({presentation,branding}:{presentation:OfficialPrese
               {branding.taxNumber&&<div data-registration-field="tax">{translate("ar","الرقم الضريبي")}: <bdi dir="auto">{branding.taxNumber}</bdi></div>}
             </div>}
           </div>
+          {paymentGroups.length>0&&<div className="invoice-payment-groups" dir="ltr">
+            {paymentGroups.map(group=><div className="invoice-payment-group" key={group.number}>
+              <div className="invoice-payment-icons">{group.methods.map(method=><img className="invoice-payment-icon" key={method} src={PAYMENT_ICON_DATA_URIS[method]} alt={invoicePaymentMethodLabels[method][locale]}/>)}</div>
+              <div className="invoice-payment-number" dir="ltr">{group.number}</div>
+            </div>)}
+          </div>}
         </div>
       </div>
       <div className="invoice-header-thermal">
-        <strong className="invoice-thermal-store-name" style={style} dir="auto">{primaryName}</strong>
+        <strong className="invoice-thermal-store-name" lang={locale} dir="auto">{primaryName}</strong>
         {phoneLines.length>0&&<div className="invoice-header-phone" dir="ltr">{phoneLines.map((line,index)=><div key={index}>{line}</div>)}</div>}
       </div>
     </header>

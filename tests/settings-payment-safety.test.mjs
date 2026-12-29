@@ -13,6 +13,22 @@ test("legacy branding receives empty optional business fields", () => {
   assert.deepEqual(value, { storeName: "متجر", storeLogoDataUrl: "", storePhone: "", storeAddress: "", registrationNumber: "", taxNumber: "", footerNote: "", nameFont: "tahoma", nameFontSize: 24, nameFontWeight: 800 });
 });
 
+test("invoice branding settings retain business identity and payment controls but not manual typography", () => {
+  const settings = between("function GeneralSettings", "function PrintSettingsPanel");
+  assert.match(settings, /<InvoiceIdentityFields branding=\{branding\}/);
+  assert.match(settings, /<InvoicePaymentFields branding=\{branding\}/);
+  assert.match(settings, /className="branding-logo-setting"/);
+  assert.doesNotMatch(settings, /nameFont(?:Size|Weight)?|invoiceFontFamilies/);
+});
+
+test("saved typography fields from previous versions remain valid for backwards compatibility", () => {
+  const value = validateInvoiceBranding({ storeName: "Commerce", storeNameAr: "Commerce", storeNameFr: "Commerce", nameFont: "times-new-roman", nameFontSize: 32, nameFontWeight: 600 });
+  assert.equal(value.nameFont, "times-new-roman");
+  assert.equal(value.nameFontSize, 32);
+  assert.equal(value.nameFontWeight, 600);
+  assert.equal(value.storeNameFr, "Commerce");
+});
+
 test("new transaction editors require explicit payment and preserve loaded edit values", () => {
   const pos = between("function Pos", "function CompactPaymentSelector");
   const purchase = between("function Purchases", "function Expenses");

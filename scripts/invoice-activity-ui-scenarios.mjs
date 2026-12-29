@@ -83,6 +83,7 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   await fill('.invoice-address-input[lang="fr"]',"Nouakchott - Adresse francaise");
   await fill(".invoice-registration-input","RC-112233");
   await fill(".invoice-tax-input","NIF-443322");
+  await fill('.invoice-identity-fields .business-settings-fields input[inputmode="tel"]',"3487900");
   await fill('.invoice-payment-number-line input',"44556677");
   await click('.invoice-payment-options label:nth-child(3) input');
   await click('.invoice-payment-options label:nth-child(4) input');
@@ -90,15 +91,22 @@ export async function runInvoiceActivityScenarios({ cdp, origin, command, databa
   assert.equal(preview.ar,"QA draft invoice header — not saved");assert.equal(preview.fr,"Magasin français QA");assert(preview.arLeft>preview.frLeft,"Arabic name stays on the right of the French name");
   // Identity is bilingual even when the UI language changes. Identifiers are entered once,
   // and each language column prints its own labels; only logo/phone/payments are central.
-  const identityLayout=await evaluate("(()=>{const root=document.querySelector('.print-profile-preview.profile-a4 .invoice-header-languages');const ar=root.querySelector('.invoice-header-ar'),fr=root.querySelector('.invoice-header-fr'),center=root.querySelector('.invoice-header-center');const side=node=>({address:node.querySelector('.invoice-header-address')?.textContent,registration:node.querySelector('[data-registration-field=\"commercial\"]')?.textContent,tax:node.querySelector('[data-registration-field=\"tax\"]')?.textContent,box:node.getBoundingClientRect().toJSON()});return {ar:side(ar),fr:side(fr),centerBox:center.getBoundingClientRect().toJSON(),centerPaymentCount:center.querySelectorAll('.invoice-payment-number').length,centerHasSideData:!!center.querySelector('.invoice-header-address,.invoice-header-registration'),outsideCenterPayments:!!root.querySelector('.invoice-header-ar .invoice-payment-groups,.invoice-header-fr .invoice-payment-groups')}})()");
+  const identityLayout=await evaluate("(()=>{const sheet=document.querySelector('.print-profile-preview.profile-a4 .official-record-sheet'),header=sheet.querySelector('.official-record-header'),heading=sheet.querySelector('.official-record-document-heading'),root=header.querySelector('.invoice-header-languages'),ar=root.querySelector('.invoice-header-ar'),fr=root.querySelector('.invoice-header-fr'),center=root.querySelector('.invoice-header-center'),payments=root.querySelector('.invoice-payment-groups');const side=node=>({address:node.querySelector('.invoice-header-address')?.textContent,registration:node.querySelector('[data-registration-field=\"commercial\"]')?.textContent,tax:node.querySelector('[data-registration-field=\"tax\"]')?.textContent,box:node.getBoundingClientRect().toJSON(),font:getComputedStyle(node.querySelector('strong')).fontFamily});return {ar:side(ar),fr:side(fr),centerBox:center.getBoundingClientRect().toJSON(),paymentBox:payments.getBoundingClientRect().toJSON(),paymentCount:payments.querySelectorAll('.invoice-payment-number').length,centerHasSideData:!!center.querySelector('.invoice-header-address,.invoice-header-registration'),sidePayments:!!root.querySelector('.invoice-header-ar .invoice-payment-groups,.invoice-header-fr .invoice-payment-groups'),phoneSize:parseFloat(getComputedStyle(center.querySelector('.invoice-header-phone')).fontSize),paymentSize:parseFloat(getComputedStyle(payments.querySelector('.invoice-payment-number')).fontSize),headingAfterHeader:header.nextElementSibling===heading&&heading.getBoundingClientRect().top>=header.getBoundingClientRect().bottom-1,titleInsideHeader:!!header.querySelector('.official-record-document-heading,h1'),divider:parseFloat(getComputedStyle(header).borderBottomWidth),legacyFontControls:!!document.querySelector('.branding-fields select option[value=\"times-new-roman\"],.branding-fields select option[value=\"tahoma\"]')}})()");
   assert.equal(identityLayout.ar.address,"\u0646\u0648\u0627\u0643\u0634\u0648\u0637 - \u0627\u0644\u0639\u0646\u0648\u0627\u0646 \u0627\u0644\u0639\u0631\u0628\u064a");
   assert.equal(identityLayout.fr.address,"Nouakchott - Adresse francaise");
   for(const side of [identityLayout.ar,identityLayout.fr]){assert(side.registration?.includes("RC-112233"));assert(side.tax?.includes("NIF-443322"))}
   assert.notEqual(identityLayout.ar.registration,identityLayout.fr.registration);
   assert.notEqual(identityLayout.ar.tax,identityLayout.fr.tax);
-  assert(!identityLayout.centerHasSideData&&!identityLayout.outsideCenterPayments);
-  assert.equal(identityLayout.centerPaymentCount,1);
+  assert(!identityLayout.centerHasSideData&&!identityLayout.sidePayments);
+  assert.equal(identityLayout.paymentCount,1);
   assert(identityLayout.fr.box.right<=identityLayout.centerBox.left+1&&identityLayout.centerBox.right<=identityLayout.ar.box.left+1,"The three header columns do not overlap");
+  assert(/Times New Roman/i.test(identityLayout.fr.font),"Fixed French font");
+  assert(/Traditional Arabic|Tahoma|Arial/i.test(identityLayout.ar.font),"Fixed Arabic font");
+  assert(identityLayout.phoneSize>12,"The main phone is bigger than the old 12px style");
+  assert(identityLayout.paymentSize>11,"Payment number is bigger than the old 11px style");
+  assert(identityLayout.headingAfterHeader&&!identityLayout.titleInsideHeader&&identityLayout.divider>0,"Invoice title and date sit below the business-header divider");
+  assert(identityLayout.paymentBox.top>=identityLayout.centerBox.bottom-1,"Payment numbers occupy a separate row below the center phone/logo");
+  assert(!identityLayout.legacyFontControls,"Font family, size and weight are not manually configurable");
   await fill(".print-settings-row select","QA-Thermal-80");
   await click(".print-profile-card:has(.profile-thermal80)");
   const testButton=".print-settings-actions button";

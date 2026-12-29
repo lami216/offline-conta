@@ -65,54 +65,63 @@ html.print-document-mode body>.document-print-portal{display:block!important;pos
 html.print-document-mode body>.document-print-portal:not(.print-active-target){display:none!important}
 @media print{html.print-document-mode body>.document-print-portal:not(.print-active-target){display:none!important}html.print-document-mode,html.print-document-mode body{background:#fff!important}}
 
-/* Only the business letterhead changes. French details | logo/telephone/payment | Arabic details. */
-.official-record-sheet .official-record-header.invoice-header-v2{display:block;padding:0;border:0;text-align:center;break-inside:avoid}
-.invoice-header-a4{display:grid;gap:8px;min-width:0;color:#16191d}
-.invoice-header-languages{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) minmax(0,1fr);gap:12px;align-items:start;direction:ltr;unicode-bidi:isolate}
-.invoice-header-language{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere;word-break:normal}
-.invoice-header-language.invoice-header-fr{grid-column:1;direction:ltr;text-align:left;unicode-bidi:isolate}
-.invoice-header-language.invoice-header-ar{grid-column:3;direction:rtl;text-align:right;unicode-bidi:isolate}
-.invoice-header-language strong{display:block;line-height:1.2;overflow-wrap:anywhere;min-width:0;color:#16191d}
-.invoice-header-details{white-space:pre-wrap;font-size:12px;line-height:1.5;color:#333;overflow-wrap:anywhere}
-.invoice-header-center{grid-column:2;display:grid;justify-items:center;align-content:start;gap:4px;min-width:0;direction:ltr;unicode-bidi:isolate}
-.invoice-header-logo{display:block;width:70px;height:70px;max-width:100%;object-fit:contain}
-.invoice-header-phone{direction:ltr;unicode-bidi:isolate;font-size:12px;line-height:1.35;font-weight:700;text-align:center;color:#16191d;overflow-wrap:anywhere;max-width:100%;font-variant-numeric:tabular-nums}
-.invoice-header-address{font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;text-align:inherit;color:#333;unicode-bidi:isolate;min-width:0}
-.invoice-header-registration{display:grid;gap:3px;font-size:10.5px;line-height:1.35;color:#444;overflow-wrap:anywhere;min-width:0}
+/* Business letterhead: bilingual identity above a full-width centered payment row. */
+.official-record-sheet .official-record-header.invoice-header-v2{display:block;padding:0 0 10px;border-bottom:1px solid #555;text-align:center;break-inside:avoid}
+.invoice-header-a4{display:grid;min-width:0;color:#16191d}
+.invoice-header-languages{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr) minmax(0,1fr);column-gap:16px;row-gap:10px;align-items:start;direction:ltr;unicode-bidi:isolate}
+.invoice-header-language{grid-row:1;display:grid;gap:4px;min-width:0;container-type:inline-size;overflow-wrap:anywhere;word-break:normal}
+.invoice-header-language.invoice-header-fr{grid-column:1;direction:ltr;text-align:left;unicode-bidi:isolate;font-family:"Times New Roman",serif}
+.invoice-header-language.invoice-header-ar{grid-column:3;direction:rtl;text-align:right;unicode-bidi:isolate;font-family:"Traditional Arabic",Tahoma,Arial,sans-serif}
+.invoice-header-language strong{display:block;line-height:1.12;overflow-wrap:anywhere;min-width:0;color:#16191d;font-weight:700;font-size:30px;font-size:clamp(18px,calc(100cqw / var(--invoice-name-measure,1)),38px)}
+.invoice-header-ar strong{font-size:38px;font-size:clamp(24px,calc(100cqw / var(--invoice-name-measure,1)),46px);line-height:1.08}
+.invoice-header-details{white-space:pre-wrap;font-size:14px;line-height:1.35;color:#333;overflow-wrap:anywhere}
+.invoice-header-center{grid-column:2;grid-row:1;display:grid;justify-items:center;align-self:center;align-content:center;gap:5px;min-width:0;container-type:inline-size;direction:ltr;unicode-bidi:isolate}
+.invoice-header-logo{display:block;width:76px;height:76px;max-width:100%;object-fit:contain}
+.invoice-header-phone{direction:ltr;unicode-bidi:isolate;font-family:Arial,Tahoma,sans-serif;font-size:22px;line-height:1.2;font-weight:700;text-align:center;color:#16191d;overflow-wrap:anywhere;max-width:100%;font-variant-numeric:tabular-nums}
+.invoice-header-center:not(:has(.invoice-header-logo)) .invoice-header-phone{font-size:26px;font-size:clamp(22px,11.5cqw,30px)}
+.invoice-header-address{font-size:14px;line-height:1.3;white-space:pre-wrap;overflow-wrap:anywhere;text-align:inherit;color:#333;unicode-bidi:isolate;min-width:0}
+.invoice-header-registration{display:grid;gap:2px;font-size:12px;line-height:1.3;color:#444;overflow-wrap:anywhere;min-width:0}
 .invoice-header-registration>div{min-width:0;max-width:100%;text-align:inherit}
 .invoice-header-registration bdi{unicode-bidi:isolate;font-variant-numeric:tabular-nums}
-.invoice-payment-groups{display:flex;justify-content:center;align-items:flex-start;flex-wrap:wrap;gap:6px 6px;direction:ltr;unicode-bidi:isolate;padding-top:2px;min-width:0;width:100%;max-width:100%}
-.invoice-payment-group{display:grid;justify-items:center;gap:3px;min-width:0;max-width:100%;break-inside:avoid}
-.invoice-payment-icons{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px}
+.invoice-header-ar .invoice-header-details,.invoice-header-ar .invoice-header-address{font-size:18px;line-height:1.2}
+.invoice-header-ar .invoice-header-registration{font-size:16px;line-height:1.2}
+.invoice-payment-groups{grid-column:1/-1;grid-row:2;display:flex;justify-content:center;align-items:flex-start;flex-wrap:wrap;gap:8px 18px;direction:ltr;unicode-bidi:isolate;min-width:0;width:100%;max-width:100%}
+.invoice-payment-group{display:grid;justify-items:center;gap:4px;min-width:0;max-width:100%;padding:0 6px;break-inside:avoid}
+.invoice-payment-icons{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px;max-width:100%;min-width:0}
 .invoice-payment-icon{display:block;width:38px;height:38px;object-fit:contain;border-radius:4px;flex:0 0 38px;print-color-adjust:exact;-webkit-print-color-adjust:exact}
-.invoice-payment-number{direction:ltr;unicode-bidi:isolate;font-size:11px;font-weight:700;line-height:1.2;color:#16191d;text-align:center;overflow-wrap:anywhere;max-width:100%;font-variant-numeric:tabular-nums}
+.invoice-payment-number{direction:ltr;unicode-bidi:isolate;font-family:Arial,Tahoma,sans-serif;font-size:18px;font-weight:700;line-height:1.2;color:#16191d;text-align:center;overflow-wrap:anywhere;max-width:100%;font-variant-numeric:tabular-nums}
 .invoice-header-thermal{display:none}
 
-/* The document title and reference keep their original typography and divider;
-   they now live in a separate section outside the business identity. */
-.official-record-document-heading{text-align:center;padding-bottom:16px;border-bottom:1px solid #555}
+/* The divider closes only the business identity. The document title and date/reference follow it. */
+.official-record-document-heading{text-align:center;padding:0 0 3px;break-inside:avoid}
 .official-record-document-heading h1{margin:8px 0 4px;font-size:20px}
 .official-record-document-heading span{font-size:12px;color:#555}
 
-/* Minimal thermal letterhead, preserving the original thermal heading metrics. */
-:is(.print-profile-preview.profile-thermal80,.print-profile-preview.profile-thermal58,html.print-document-mode:is([data-print-profile="thermal80"],[data-print-profile="thermal58"]) .print-active-target) .official-record-header.invoice-header-v2{display:block;padding:0;border:0}
+/* Minimal thermal letterhead: name and telephone only, no A4 logos or payment badge row. */
+:is(.print-profile-preview.profile-thermal80,.print-profile-preview.profile-thermal58,html.print-document-mode:is([data-print-profile="thermal80"],[data-print-profile="thermal58"]) .print-active-target) .official-record-header.invoice-header-v2{display:block;padding:0 0 2mm;border-bottom:1px dashed #777}
 :is(.print-profile-preview.profile-thermal80,.print-profile-preview.profile-thermal58,html.print-document-mode:is([data-print-profile="thermal80"],[data-print-profile="thermal58"]) .print-active-target) .invoice-header-a4{display:none!important}
 :is(.print-profile-preview.profile-thermal80,.print-profile-preview.profile-thermal58,html.print-document-mode:is([data-print-profile="thermal80"],[data-print-profile="thermal58"]) .print-active-target) .invoice-header-thermal{display:grid;gap:1mm;justify-items:center;text-align:center}
-:is(.print-profile-preview.profile-thermal80,html.print-document-mode[data-print-profile="thermal80"] .print-active-target) .invoice-thermal-store-name{font-size:min(var(--invoice-name-size,20pt),18pt)!important;line-height:1.2;overflow-wrap:anywhere;max-width:100%}
-:is(.print-profile-preview.profile-thermal58,html.print-document-mode[data-print-profile="thermal58"] .print-active-target) .invoice-thermal-store-name{font-size:min(var(--invoice-name-size,20pt),14pt)!important;line-height:1.2;overflow-wrap:anywhere;max-width:100%}
-:is(.print-profile-preview.profile-thermal80,.print-profile-preview.profile-thermal58,html.print-document-mode:is([data-print-profile="thermal80"],[data-print-profile="thermal58"]) .print-active-target) .invoice-header-phone{font-size:8pt}
-html.print-document-mode:is([data-print-profile="thermal80"],[data-print-profile="thermal58"]) .official-record-document-heading{padding-bottom:2mm;border-bottom:1px dashed #777}
-html.print-document-mode[data-print-profile="thermal80"] .official-record-document-heading h1{margin:2mm 0 1mm;font-size:14pt}
-html.print-document-mode[data-print-profile="thermal58"] .official-record-document-heading h1{margin:1.5mm 0 .8mm;font-size:11pt}
-html.print-document-mode:is([data-print-profile="thermal80"],[data-print-profile="thermal58"]) .official-record-document-heading span{font-size:7.5pt}
+.invoice-thermal-store-name{font-family:"Times New Roman",serif;font-weight:700;overflow-wrap:anywhere;max-width:100%}
+.invoice-thermal-store-name:lang(ar){font-family:"Traditional Arabic",Tahoma,Arial,sans-serif}
+:is(.print-profile-preview.profile-thermal80,html.print-document-mode[data-print-profile="thermal80"] .print-active-target) .invoice-thermal-store-name{font-size:18pt;line-height:1.2}
+:is(.print-profile-preview.profile-thermal58,html.print-document-mode[data-print-profile="thermal58"] .print-active-target) .invoice-thermal-store-name{font-size:14pt;line-height:1.2}
+:is(.print-profile-preview.profile-thermal80,.print-profile-preview.profile-thermal58,html.print-document-mode:is([data-print-profile="thermal80"],[data-print-profile="thermal58"]) .print-active-target) .invoice-header-phone{font-size:9pt}
+:is(.print-profile-preview.profile-thermal80,.print-profile-preview.profile-thermal58,html.print-document-mode:is([data-print-profile="thermal80"],[data-print-profile="thermal58"]) .print-active-target) .official-record-document-heading{padding-bottom:0}
+:is(.print-profile-preview.profile-thermal80,html.print-document-mode[data-print-profile="thermal80"] .print-active-target) .official-record-document-heading h1{margin:2mm 0 1mm;font-size:14pt}
+:is(.print-profile-preview.profile-thermal58,html.print-document-mode[data-print-profile="thermal58"] .print-active-target) .official-record-document-heading h1{margin:1.5mm 0 .8mm;font-size:11pt}
+:is(.print-profile-preview.profile-thermal80,.print-profile-preview.profile-thermal58,html.print-document-mode:is([data-print-profile="thermal80"],[data-print-profile="thermal58"]) .print-active-target) .official-record-document-heading span{font-size:7.5pt}
 
 @media screen and (max-width:650px){
-  .official-document-scroll .invoice-header-languages{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr);gap:6px}
-  .official-document-scroll .invoice-header-language strong{font-size:min(var(--invoice-name-size,20pt),16pt)!important}
-  .official-document-scroll .invoice-header-details,.official-document-scroll .invoice-header-address{font-size:10px}
+  .official-document-scroll .invoice-header-languages{column-gap:6px;row-gap:7px}
+  .official-document-scroll .invoice-header-language strong{font-size:clamp(15px,calc(100cqw / var(--invoice-name-measure,1)),28px)}
+  .official-document-scroll .invoice-header-ar strong{font-size:clamp(20px,calc(100cqw / var(--invoice-name-measure,1)),36px)}
+  .official-document-scroll .invoice-header-details,.official-document-scroll .invoice-header-address{font-size:11px}
+  .official-document-scroll .invoice-header-ar .invoice-header-details,.official-document-scroll .invoice-header-ar .invoice-header-address{font-size:14px}
   .official-document-scroll .invoice-header-logo{width:50px;height:50px}
-  .official-document-scroll .invoice-header-phone{font-size:10px}
-  .official-document-scroll .invoice-header-registration{font-size:9.5px}
+  .official-document-scroll .invoice-header-phone{font-size:14px}
+  .official-document-scroll .invoice-header-center:not(:has(.invoice-header-logo)) .invoice-header-phone{font-size:18px}
+  .official-document-scroll .invoice-header-registration{font-size:10px}
+  .official-document-scroll .invoice-header-ar .invoice-header-registration{font-size:13px}
   .official-document-scroll .invoice-payment-icon{width:30px;height:30px;flex-basis:30px}
-  .official-document-scroll .invoice-payment-number{font-size:10px}
+  .official-document-scroll .invoice-payment-number{font-size:14px}
 }

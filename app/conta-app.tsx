@@ -2876,8 +2876,6 @@ function OfficialRecordSheet({presentation,branding}:{presentation:OfficialPrese
   const primaryName=(locale==="ar"?names.ar||names.fr:names.fr||names.ar)||APP_NAME;
   const paymentGroups=normalizeInvoicePaymentGroups(branding.paymentGroups);
   const storePhone=branding.storePhone.trim(),storeAddress=branding.storeAddress.trim(),phoneLines=storePhone.split(/[/;؛،,\n]+/u).map(part=>part.trim()).filter(Boolean);
-  const isInvoiceTitle=presentation.title===t("فاتورة بيع")||presentation.title===t("فاتورة شراء");
-  const headerMeta=presentation.meta.slice(0,2).map(([label,value],i)=>[i===0&&(isInvoiceTitle||label==="#")?t("رقم الفاتورة"):label,value] as [string,string]);
   return <article className="official-record-sheet">
     <header className="official-record-header invoice-header-v2">
       <div className="invoice-header-a4">
@@ -2912,14 +2910,11 @@ function OfficialRecordSheet({presentation,branding}:{presentation:OfficialPrese
         {phoneLines.length>0&&<div className="invoice-header-phone" dir="ltr">{phoneLines.map((line,index)=><div key={index}>{line}</div>)}</div>}
       </div>
     </header>
-    <section className="official-record-identity invoice-document-identity">
+    <section className="official-record-document-heading">
       <h1>{presentation.title}</h1>
-      <dl className="official-record-reference">{headerMeta.map(([label,value],i)=><div key={i}><dt>{label}</dt><dd><bdi dir="auto">{value}</bdi></dd></div>)}</dl>
+      <span>{presentation.meta.slice(0,2).map(x=>x[1]).join(" · ")}</span>
     </section>
-    {presentation.meta.length>2&&<div className="official-record-meta">{presentation.meta.slice(2).map(([label,value],i)=><span key={i} className={label===tr("ملاحظة")||label===tr("البيان")?"official-record-meta-note":undefined}><small>{label}</small><b><bdi dir="auto">{value}</bdi></b></span>)}</div>}
-    {presentation.columns&&<div className="official-record-table-wrap"><table className="official-record-table"><thead><tr>{presentation.columns.map((c,i)=><th key={i}>{c}</th>)}</tr></thead><tbody>{presentation.rows?.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j} data-label={presentation.columns?.[j]??""} title={presentation.columns?.[j]===tr("المنتج")&&typeof v==="string"?v:undefined}><bdi dir="auto">{v}</bdi></td>)}</tr>)}</tbody></table></div>}
-    {presentation.totals&&<div className={`official-record-totals ${presentation.tone??"neutral"}`}>{presentation.totals.map(([label,value],i)=><span key={i}><small>{label}</small><strong><bdi dir="auto">{value}</bdi></strong></span>)}</div>}
-    <footer>{branding.footerNote.trim()&&<span>{branding.footerNote}</span>}<small>{t("تم إنشاء هذا المستند بواسطة")} {APP_NAME}</small></footer>
+    <div className="official-record-meta">{presentation.meta.slice(2).map(([label,value])=><span key={label} className={label===tr("ملاحظة")||label===tr("البيان")?"official-record-meta-note":undefined}><small>{label}</small><b>{value}</b></span>)}</div>{presentation.columns&&<div className="official-record-table-wrap"><table className="official-record-table"><thead><tr>{presentation.columns.map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{presentation.rows?.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j} data-label={presentation.columns?.[j]??""} title={presentation.columns?.[j]===tr("المنتج")&&typeof v==="string"?v:undefined}>{v}</td>)}</tr>)}</tbody></table></div>}{presentation.totals&&<div className={`official-record-totals ${presentation.tone??"neutral"}`}>{presentation.totals.map(([label,value])=><span key={label}><small>{label}</small><strong>{value}</strong></span>)}</div>}<footer>{branding.footerNote&&<span>{branding.footerNote}</span>}<small>{t("تم إنشاء هذا المستند بواسطة")} {APP_NAME}</small></footer>
   </article>
 }
 function PrintableDocument({document:record,data,printKey}:{document:DocumentRecord;data:BootstrapData;printKey:"auto"|"detail"}){const {locale}=useI18n();return createPortal(<div className="document-print-portal" data-invoice-print={printKey} dir={locale==="ar"?"rtl":"ltr"}><OfficialRecordSheet presentation={buildDocumentPresentation(record,data)} branding={data.branding}/></div>,window.document.body)}

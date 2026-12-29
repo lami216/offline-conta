@@ -1,4 +1,5 @@
 import test from "node:test";import assert from "node:assert/strict";import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
 import nativePrinting from "../desktop/printing.cjs";
 const {makePrintOptions,trustedPrintingSender}=nativePrinting;
 const native=readFileSync(new URL("../desktop/printing.cjs",import.meta.url),"utf8"),headerSettings=readFileSync(new URL("../app/invoice-header-settings.tsx",import.meta.url),"utf8");
@@ -83,11 +84,22 @@ test("A4 thumbnail is top-anchored and readable while invoice header supports lo
   assert.match(sheet,/invoice-header-logo" src=\{branding\.storeLogoDataUrl\}/);
   assert.match(sheet,/invoice-header-phone" dir="ltr"/);
   assert.match(sheet,/invoice-header-address" dir="auto"/);
-  assert.match(sheet,/<\/header>\s*<section className="official-record-identity invoice-document-identity">[\s\S]*<h1>\{presentation\.title\}<\/h1>/);
+  assert.match(sheet,/<\/header>\s*<section className="official-record-document-heading">\s*<h1>\{presentation\.title\}<\/h1>\s*<span>\{presentation\.meta\.slice\(0,2\)\.map\(x=>x\[1\]\)\.join\(" · "\)\}<\/span>\s*<\/section>/);
+  const identity=sheet.slice(sheet.indexOf("<header"),sheet.indexOf("</header>"));
+  assert.doesNotMatch(identity,/presentation\.title|presentation\.meta/);
   assert.match(headerSettings,/أرقام الهاتف/);assert.match(headerSettings,/Numéros de téléphone/);
   assert.match(headerSettings,/dir="ltr" inputMode="tel"[^>]*value=\{branding\.storePhone\}/);
   assert.match(css,/\.invoice-header-fr\{grid-column:1;direction:ltr/);
   assert.match(css,/\.invoice-header-ar\{grid-column:3;direction:rtl/);
+});
+
+test("invoice body remains exactly the accepted pre-header-change structure",()=>{
+  const sheet=app.slice(app.indexOf("function OfficialRecordSheet"),app.indexOf("function PrintableDocument"));
+  const start=sheet.indexOf('<div className="official-record-meta">'),end=sheet.indexOf("</article>",start);
+  assert.ok(start>=0&&end>start);
+  // Literal JSX body from aeaf3bf120913b9ea8497c25bb42beb5a2092df8, without the new header/title section and outer closing tag.
+  const body=sheet.slice(start,end).trim();
+  assert.equal(createHash("sha256").update(body,"utf8").digest("hex"),"130ab9ff18ccb366ddb2114a3592466b6cf8f844aab07b93daa31fa2b88f18dd");
 });
 
 test("report printing is portrait, isolated from pagination, and never prints the loading overlay",()=>{
